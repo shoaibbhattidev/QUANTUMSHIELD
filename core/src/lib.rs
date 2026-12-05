@@ -739,6 +739,34 @@ mod tests {
     }
 
     #[test]
+    fn rejects_signature_without_domain_separation() {
+        let receiver = make_receiver();
+        let sender = make_sender();
+        let packet = make_packet(&receiver, &sender, b"domain test", b"metadata");
+
+        let signing_bytes = packet.signing_bytes().unwrap();
+        let signature_message = packet.signature_message().unwrap();
+
+        // The packet signature must verify over the domain-separated message.
+        verify_signature(
+            sender.public_key_der(),
+            &signature_message,
+            &packet.signature,
+        )
+        .unwrap();
+
+        // The same signature must not verify over canonical packet bytes alone.
+        assert!(matches!(
+            verify_signature(
+                sender.public_key_der(),
+                &signing_bytes,
+                &packet.signature,
+            ),
+            Err(CryptoError::SignatureVerificationFailed)
+        ));
+    }
+
+    #[test]
     fn ml_dsa_signature_verifies() {
         let sender = make_sender();
 
