@@ -288,6 +288,19 @@ impl EncryptedPacket {
         Ok(output)
     }
 
+    /// Build the domain-separated message covered by the ML-DSA signature.
+    fn signature_message(&self) -> Result<Vec<u8>, CryptoError> {
+        let canonical_bytes = self.signing_bytes()?;
+
+        let mut message =
+            Vec::with_capacity(SIGNATURE_DOMAIN.len() + canonical_bytes.len());
+
+        message.extend_from_slice(SIGNATURE_DOMAIN);
+        message.extend_from_slice(&canonical_bytes);
+
+        Ok(message)
+    }
+
     /// Serialize the signed packet.
     pub fn to_bytes(&self) -> Result<Vec<u8>, CryptoError> {
         let mut output = self.signing_bytes()?;
@@ -536,16 +549,14 @@ pub fn encrypt_for_recipient(
         signature: Vec::new(),
     };
 
-    let signing_bytes = {
-        // Temporarily insert the expected signature length so that
-        // the canonical header contains the fixed ML-DSA-65 length.
-        packet.signature = vec![0u8; ML_DSA_SIGNATURE_LEN];
-        let bytes = packet.signing_bytes()?;
-        packet.signature.clear();
-        bytes
-    };
+    // Insert the expected signature length while building canonical bytes.
+    packet.signature = vec![0u8; ML_DSA_SIGNATURE_LEN];
 
-    packet.signature = sender_identity.sign(&signing_bytes)?;
+    let signature_message = packet.signature_message()?;
+
+    packet.signature.clear();
+
+    packet.signature = sender_identity.sign(&signature_message)?;
 
     Ok(packet)
 }
@@ -622,18 +633,18 @@ pub fn decrypt_for_recipient(
 
     packet.validate_structure()?;
 
+    // Authenticate sender before replay-cache lookup and KEM decapsulation.
+    let signature_message = packet.signature_message()?;
+
+    verify_signature(
+        trusted_sender_public_key_der,
+        &signature_message,
+        &packet.signature,
+    )?;
+
     if replay_cache.contains(&packet.message_id) {
         return Err(CryptoError::ReplayDetected);
     }
-
-    let signing_bytes = packet.signing_bytes()?;
-
-    // Authenticate sender before performing KEM decapsulation.
-    verify_signature(
-        trusted_sender_public_key_der,
-        &signing_bytes,
-        &packet.signature,
-    )?;
 
     let shared_secret = decapsulate(recipient_keypair, &packet.kem_ciphertext)?;
 
@@ -710,6 +721,22 @@ mod tests {
             decapsulate(&receiver, &[1u8]),
             Err(CryptoError::DecapsulationFailed)
         ));
+    }
+
+    #[test]
+    fn signature_message_is_domain_separated() {
+        let receiver = make_receiver();
+        let sender = make_sender();
+        let packet = make_packet(&receiver, &sender, b"domain test", b"metadata");
+
+        let signing_bytes = packet.signing_bytes().unwrap();
+        let signature_message = packet.signature_message().unwrap();
+
+        assert!(signature_message.starts_with(SIGNATURE_DOMAIN));
+        assert_eq!(
+            &signature_message[SIGNATURE_DOMAIN.len()..],
+            signing_bytes.as_slice()
+        );
     }
 
     #[test]
