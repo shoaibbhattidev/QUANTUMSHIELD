@@ -757,11 +757,7 @@ mod tests {
 
         // The same signature must not verify over canonical packet bytes alone.
         assert!(matches!(
-            verify_signature(
-                sender.public_key_der(),
-                &signing_bytes,
-                &packet.signature,
-            ),
+            verify_signature(sender.public_key_der(), &signing_bytes, &packet.signature,),
             Err(CryptoError::SignatureVerificationFailed)
         ));
     }
