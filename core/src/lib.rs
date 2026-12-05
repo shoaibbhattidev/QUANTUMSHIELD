@@ -292,8 +292,7 @@ impl EncryptedPacket {
     fn signature_message(&self) -> Result<Vec<u8>, CryptoError> {
         let canonical_bytes = self.signing_bytes()?;
 
-        let mut message =
-            Vec::with_capacity(SIGNATURE_DOMAIN.len() + canonical_bytes.len());
+        let mut message = Vec::with_capacity(SIGNATURE_DOMAIN.len() + canonical_bytes.len());
 
         message.extend_from_slice(SIGNATURE_DOMAIN);
         message.extend_from_slice(&canonical_bytes);
