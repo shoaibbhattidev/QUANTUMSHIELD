@@ -369,8 +369,7 @@ impl EncryptedPacket {
 
         let signature_len = u16::from_be_bytes([bytes[75], bytes[76]]) as usize;
 
-        if payload_len < AES_GCM_TAG_LEN
-            || payload_len > MAX_CIPHERTEXT_LEN
+        if !(AES_GCM_TAG_LEN..=MAX_CIPHERTEXT_LEN).contains(&payload_len)
             || signature_len != ML_DSA_SIGNATURE_LEN
         {
             return Err(CryptoError::InvalidPacketFormat);
