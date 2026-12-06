@@ -21,6 +21,9 @@ jobs:
       - name: Install Rust nightly
         uses: dtolnay/rust-toolchain@nightly
 
+      - name: Install native Linux keyring build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+
       - name: Install cargo-fuzz
         uses: taiki-e/install-action@v2
         with:
@@ -28,4 +31,4 @@ jobs:
 
       - name: Run bounded parser fuzz session
         working-directory: core
-        run: cargo +nightly fuzz run parse_packet -- -max_total_time=60 -timeout=5
+        run: cargo +nightly fuzz run parse_packet --target x86_64-unknown-linux-gnu -- -max_total_time=60 -timeout=5
