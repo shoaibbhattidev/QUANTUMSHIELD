@@ -345,6 +345,239 @@ pub fn decrypt_for_recipient_from_registry(
     )
 }
 
+
+const V2_PACKET_MAGIC: &[u8; 4] = b"QSV2";
+const V2_SIGNATURE_DOMAIN: &[u8] = b"QUANTUMSHIELD-SIGNATURE-v2";
+const V2_HEADER_LEN: usize = 35;
+const MAX_V2_LIFETIME_SECONDS: i64 = 30 * 24 * 60 * 60;
+const MAX_CLOCK_SKEW_SECONDS: i64 = 5 * 60;
+const MAX_V2_PACKET_SIZE: usize = crate::MAX_PACKET_SIZE + 512;
+
+/// Protocol v2 envelope. It keeps the v1 encrypted packet intact while
+/// authenticating sender ID, key ID, creation time, and expiry in an outer
+/// domain-separated ML-DSA signature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProtocolV2Packet {
+    pub sender_id: String,
+    pub sender_key_id: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub packet: EncryptedPacket,
+    pub signature: Vec<u8>,
+}
+
+impl ProtocolV2Packet {
+    fn validate_metadata(&self) -> Result<(), CryptoError> {
+        if !valid_identifier(&self.sender_id)
+            || !valid_identifier(&self.sender_key_id)
+            || self.created_at < 0
+            || self.expires_at <= self.created_at
+            || self.expires_at - self.created_at > MAX_V2_LIFETIME_SECONDS
+            || self.signature.len() != crate::ML_DSA_SIGNATURE_LEN
+        {
+            return Err(CryptoError::InvalidPacketFormat);
+        }
+        Ok(())
+    }
+
+    fn signing_bytes(&self) -> Result<Vec<u8>, CryptoError> {
+        self.validate_metadata()?;
+        let sender_len =
+            u16::try_from(self.sender_id.len()).map_err(|_| CryptoError::InvalidPacketFormat)?;
+        let key_id_len = u16::try_from(self.sender_key_id.len())
+            .map_err(|_| CryptoError::InvalidPacketFormat)?;
+        let inner_packet = self.packet.to_bytes()?;
+        let packet_len =
+            u64::try_from(inner_packet.len()).map_err(|_| CryptoError::PacketTooLarge)?;
+        let total_len = V2_HEADER_LEN
+            .checked_add(self.sender_id.len())
+            .and_then(|length| length.checked_add(self.sender_key_id.len()))
+            .and_then(|length| length.checked_add(inner_packet.len()))
+            .ok_or(CryptoError::PacketTooLarge)?;
+
+        if total_len > MAX_V2_PACKET_SIZE {
+            return Err(CryptoError::PacketTooLarge);
+        }
+
+        let mut output = Vec::with_capacity(total_len);
+        output.extend_from_slice(V2_PACKET_MAGIC);
+        output.push(2);
+        output.extend_from_slice(&self.created_at.to_be_bytes());
+        output.extend_from_slice(&self.expires_at.to_be_bytes());
+        output.extend_from_slice(&sender_len.to_be_bytes());
+        output.extend_from_slice(&key_id_len.to_be_bytes());
+        output.extend_from_slice(&packet_len.to_be_bytes());
+        output.extend_from_slice(&(self.signature.len() as u16).to_be_bytes());
+        output.extend_from_slice(self.sender_id.as_bytes());
+        output.extend_from_slice(self.sender_key_id.as_bytes());
+        output.extend_from_slice(&inner_packet);
+        Ok(output)
+    }
+
+    fn signature_message(&self) -> Result<Vec<u8>, CryptoError> {
+        let canonical = self.signing_bytes()?;
+        let mut message = Vec::with_capacity(V2_SIGNATURE_DOMAIN.len() + canonical.len());
+        message.extend_from_slice(V2_SIGNATURE_DOMAIN);
+        message.extend_from_slice(&canonical);
+        Ok(message)
+    }
+
+    pub fn to_bytes(&self) -> Result<Vec<u8>, CryptoError> {
+        let mut output = self.signing_bytes()?;
+        output.extend_from_slice(&self.signature);
+        if output.len() > MAX_V2_PACKET_SIZE {
+            return Err(CryptoError::PacketTooLarge);
+        }
+        Ok(output)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
+        if bytes.len() > MAX_V2_PACKET_SIZE {
+            return Err(CryptoError::PacketTooLarge);
+        }
+        if bytes.len() < V2_HEADER_LEN || &bytes[0..4] != V2_PACKET_MAGIC || bytes[4] != 2 {
+            return Err(CryptoError::InvalidPacketFormat);
+        }
+
+        let created_at = i64::from_be_bytes(
+            bytes[5..13].try_into().map_err(|_| CryptoError::InvalidPacketFormat)?,
+        );
+        let expires_at = i64::from_be_bytes(
+            bytes[13..21].try_into().map_err(|_| CryptoError::InvalidPacketFormat)?,
+        );
+        let sender_len = u16::from_be_bytes([bytes[21], bytes[22]]) as usize;
+        let key_id_len = u16::from_be_bytes([bytes[23], bytes[24]]) as usize;
+        let packet_len_u64 = u64::from_be_bytes(
+            bytes[25..33].try_into().map_err(|_| CryptoError::InvalidPacketFormat)?,
+        );
+        let packet_len =
+            usize::try_from(packet_len_u64).map_err(|_| CryptoError::PacketTooLarge)?;
+        let signature_len = u16::from_be_bytes([bytes[33], bytes[34]]) as usize;
+
+        if sender_len == 0
+            || sender_len > 128
+            || key_id_len == 0
+            || key_id_len > 128
+            || packet_len == 0
+            || packet_len > crate::MAX_PACKET_SIZE
+            || signature_len != crate::ML_DSA_SIGNATURE_LEN
+        {
+            return Err(CryptoError::InvalidPacketFormat);
+        }
+
+        let expected_len = V2_HEADER_LEN
+            .checked_add(sender_len)
+            .and_then(|length| length.checked_add(key_id_len))
+            .and_then(|length| length.checked_add(packet_len))
+            .and_then(|length| length.checked_add(signature_len))
+            .ok_or(CryptoError::PacketTooLarge)?;
+        if bytes.len() != expected_len {
+            return Err(CryptoError::InvalidPacketFormat);
+        }
+
+        let sender_start = V2_HEADER_LEN;
+        let sender_end = sender_start + sender_len;
+        let key_end = sender_end + key_id_len;
+        let packet_end = key_end + packet_len;
+        let sender_id = std::str::from_utf8(&bytes[sender_start..sender_end])
+            .map_err(|_| CryptoError::InvalidPacketFormat)?
+            .to_owned();
+        let sender_key_id = std::str::from_utf8(&bytes[sender_end..key_end])
+            .map_err(|_| CryptoError::InvalidPacketFormat)?
+            .to_owned();
+        let packet = EncryptedPacket::from_bytes(&bytes[key_end..packet_end])?;
+
+        let parsed = Self {
+            sender_id,
+            sender_key_id,
+            created_at,
+            expires_at,
+            packet,
+            signature: bytes[packet_end..].to_vec(),
+        };
+        parsed.validate_metadata()?;
+        Ok(parsed)
+    }
+}
+
+/// Encrypt a message in the protocol v2 envelope. The caller must use a
+/// sender/key ID already registered by the receiver through an authenticated
+/// trust bootstrap process.
+pub fn encrypt_for_recipient_v2(
+    recipient_public_key: &[u8],
+    sender_identity: &SigningIdentity,
+    sender_id: &str,
+    sender_key_id: &str,
+    plaintext: &[u8],
+    associated_data: &[u8],
+    created_at: i64,
+    expires_at: i64,
+) -> Result<ProtocolV2Packet, CryptoError> {
+    if !valid_identifier(sender_id)
+        || !valid_identifier(sender_key_id)
+        || created_at < 0
+        || expires_at <= created_at
+        || expires_at - created_at > MAX_V2_LIFETIME_SECONDS
+    {
+        return Err(CryptoError::InvalidInput);
+    }
+
+    let packet = crate::encrypt_for_recipient(
+        recipient_public_key,
+        sender_identity,
+        plaintext,
+        associated_data,
+    )?;
+    let mut envelope = ProtocolV2Packet {
+        sender_id: sender_id.to_owned(),
+        sender_key_id: sender_key_id.to_owned(),
+        created_at,
+        expires_at,
+        packet,
+        signature: vec![0u8; crate::ML_DSA_SIGNATURE_LEN],
+    };
+    let message = envelope.signature_message()?;
+    envelope.signature = sender_identity.sign(&message)?;
+    Ok(envelope)
+}
+
+/// Verify the v2 sender/key binding and time window, then decrypt with the
+/// durable replay store. Revoked keys are rejected even for historical packets.
+pub fn decrypt_for_recipient_v2(
+    recipient_keypair: &KeyPair,
+    registry: &TrustedSenderRegistry,
+    envelope: &ProtocolV2Packet,
+    now: i64,
+    associated_data: &[u8],
+    replay_store: &mut PersistentReplayStore,
+) -> Result<Vec<u8>, CryptoError> {
+    envelope.validate_metadata()?;
+    if now < 0
+        || envelope.created_at > now.saturating_add(MAX_CLOCK_SKEW_SECONDS)
+        || now > envelope.expires_at
+    {
+        return Err(CryptoError::InvalidPacketFormat);
+    }
+
+    let trusted_key = registry.resolve_key(
+        &envelope.sender_id,
+        &envelope.sender_key_id,
+        envelope.created_at,
+        true,
+    )?;
+    let signature_message = envelope.signature_message()?;
+    verify_signature(&trusted_key, &signature_message, &envelope.signature)
+        .map_err(|_| CryptoError::SignatureVerificationFailed)?;
+
+    decrypt_for_recipient_persistent(
+        recipient_keypair,
+        &trusted_key,
+        &envelope.packet,
+        associated_data,
+        replay_store,
+    )
+}
+
 /// Status of a sender signing key in the local trust registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SenderKeyStatus {
