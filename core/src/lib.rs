@@ -15,6 +15,8 @@ use aws_lc_rs::signature::{
 
 pub const PROTOCOL_VERSION: u8 = 1;
 
+pub mod security;
+
 const PACKET_MAGIC: &[u8; 4] = b"QSHD";
 
 const HKDF_SALT_LEN: usize = 32;
@@ -72,6 +74,11 @@ pub enum CryptoError {
 
     InvalidReplayCacheCapacity,
     ReplayDetected,
+    KeyStorageFailed,
+    KeyRestoreFailed,
+    PersistentStoreFailed,
+    SenderNotTrusted,
+    KeyLifecycleFailed,
 }
 
 // =============================================================================
@@ -362,8 +369,7 @@ impl EncryptedPacket {
 
         let signature_len = u16::from_be_bytes([bytes[75], bytes[76]]) as usize;
 
-        if payload_len < AES_GCM_TAG_LEN
-            || payload_len > MAX_CIPHERTEXT_LEN
+        if !(AES_GCM_TAG_LEN..=MAX_CIPHERTEXT_LEN).contains(&payload_len)
             || signature_len != ML_DSA_SIGNATURE_LEN
         {
             return Err(CryptoError::InvalidPacketFormat);
