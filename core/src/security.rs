@@ -1160,12 +1160,7 @@ mod tests {
         {
             let mut store = PersistentReplayStore::open(&path).unwrap();
             assert_eq!(
-                store.process_once(
-                    &fingerprint,
-                    &recipient_fingerprint,
-                    &message_id,
-                    || Ok(()),
-                ),
+                store.process_once(&fingerprint, &recipient_fingerprint, &message_id, || Ok(()),),
                 Ok(())
             );
         }
@@ -1173,12 +1168,8 @@ mod tests {
         {
             let mut reopened = PersistentReplayStore::open(&path).unwrap();
             assert_eq!(
-                reopened.process_once(
-                    &fingerprint,
-                    &recipient_fingerprint,
-                    &message_id,
-                    || Ok(()),
-                ),
+                reopened
+                    .process_once(&fingerprint, &recipient_fingerprint, &message_id, || Ok(()),),
                 Err(CryptoError::ReplayDetected)
             );
         }
