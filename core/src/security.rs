@@ -982,7 +982,7 @@ fn revocation_statement(sender_id: &str, key_id: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{encrypt_for_recipient, generate_keypair, SigningIdentity};
+    use crate::{encrypt_for_recipient, generate_keypair};
 
     #[test]
     fn protocol_v2_roundtrip_binds_sender_key_and_expiry() {
