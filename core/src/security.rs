@@ -48,30 +48,100 @@ fn keyring_entry(kind: &str, identity_id: &str) -> Result<Entry, CryptoError> {
     Entry::new(KEYRING_SERVICE, &username).map_err(storage_error)
 }
 
+fn encode_kem_keypair(keypair: &KeyPair) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    let private_key = keypair
+        .decapsulation_key
+        .key_bytes()
+        .map_err(|_| CryptoError::KeyStorageFailed)?;
+    let public_len =
+        u16::try_from(keypair.public_key.len()).map_err(|_| CryptoError::KeyStorageFailed)?;
+    let private_len =
+        u16::try_from(private_key.as_ref().len()).map_err(|_| CryptoError::KeyStorageFailed)?;
+
+    let mut record = Zeroizing::new(Vec::with_capacity(
+        9 + keypair.public_key.len() + private_key.as_ref().len(),
+    ));
+    record.extend_from_slice(KEM_RECORD_MAGIC);
+    record.push(KEM_RECORD_VERSION);
+    record.extend_from_slice(&public_len.to_be_bytes());
+    record.extend_from_slice(&private_len.to_be_bytes());
+    record.extend_from_slice(&keypair.public_key);
+    record.extend_from_slice(private_key.as_ref());
+    Ok(record)
+}
+
+fn decode_kem_keypair(record: &[u8]) -> Result<KeyPair, CryptoError> {
+    if record.len() < 9 || &record[0..4] != KEM_RECORD_MAGIC || record[4] != KEM_RECORD_VERSION {
+        return Err(CryptoError::KeyRestoreFailed);
+    }
+
+    let public_len = u16::from_be_bytes([record[5], record[6]]) as usize;
+    let private_len = u16::from_be_bytes([record[7], record[8]]) as usize;
+    let expected_len = 9usize
+        .checked_add(public_len)
+        .and_then(|length| length.checked_add(private_len))
+        .ok_or(CryptoError::KeyRestoreFailed)?;
+
+    if record.len() != expected_len || public_len != 1184 || private_len == 0 {
+        return Err(CryptoError::KeyRestoreFailed);
+    }
+
+    let public_end = 9 + public_len;
+    let public_key = record[9..public_end].to_vec();
+    let decapsulation_key = DecapsulationKey::new(&ML_KEM_768, &record[public_end..])
+        .map_err(|_| CryptoError::KeyRestoreFailed)?;
+
+    // Restored decapsulation keys do not contain the public component.
+    // Verify the separately stored public/private pair before accepting it.
+    let encapsulation_key = EncapsulationKey::new(&ML_KEM_768, &public_key)
+        .map_err(|_| CryptoError::KeyRestoreFailed)?;
+    let (ciphertext, encapsulated_secret) = encapsulation_key
+        .encapsulate()
+        .map_err(|_| CryptoError::KeyRestoreFailed)?;
+    let decapsulated_secret = decapsulation_key
+        .decapsulate(Ciphertext::from(ciphertext.as_ref()))
+        .map_err(|_| CryptoError::KeyRestoreFailed)?;
+    if encapsulated_secret.as_ref() != decapsulated_secret.as_ref() {
+        return Err(CryptoError::KeyRestoreFailed);
+    }
+
+    Ok(KeyPair {
+        decapsulation_key,
+        public_key,
+    })
+}
+
+fn encode_signing_identity(
+    identity: &SigningIdentity,
+) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    let pkcs8 = identity
+        .private_key
+        .to_pkcs8v1()
+        .map_err(|_| CryptoError::KeyStorageFailed)?;
+    Ok(Zeroizing::new(pkcs8.as_ref().to_vec()))
+}
+
+fn decode_signing_identity(secret: &[u8]) -> Result<SigningIdentity, CryptoError> {
+    let private_key = PqdsaKeyPair::from_pkcs8(&ML_DSA_65_SIGNING, secret)
+        .map_err(|_| CryptoError::KeyRestoreFailed)?;
+    let public_key_der = private_key
+        .public_key()
+        .as_der()
+        .map_err(|_| CryptoError::KeyRestoreFailed)?
+        .as_ref()
+        .to_vec();
+
+    Ok(SigningIdentity {
+        private_key,
+        public_key_der,
+    })
+}
+
 impl KeyPair {
     /// Store ML-KEM-768 private material in the native OS credential store.
     /// The public key is included so the pair can be restored consistently.
     pub fn store_in_os_keyring(&self, identity_id: &str) -> Result<(), CryptoError> {
-        let private_key = self
-            .decapsulation_key
-            .key_bytes()
-            .map_err(|_| CryptoError::KeyStorageFailed)?;
-
-        let public_len =
-            u16::try_from(self.public_key.len()).map_err(|_| CryptoError::KeyStorageFailed)?;
-        let private_len =
-            u16::try_from(private_key.as_ref().len()).map_err(|_| CryptoError::KeyStorageFailed)?;
-
-        let mut record = Zeroizing::new(Vec::with_capacity(
-            9 + self.public_key.len() + private_key.as_ref().len(),
-        ));
-        record.extend_from_slice(KEM_RECORD_MAGIC);
-        record.push(KEM_RECORD_VERSION);
-        record.extend_from_slice(&public_len.to_be_bytes());
-        record.extend_from_slice(&private_len.to_be_bytes());
-        record.extend_from_slice(&self.public_key);
-        record.extend_from_slice(private_key.as_ref());
-
+        let record = encode_kem_keypair(self)?;
         keyring_entry("kem", identity_id)?
             .set_secret(record.as_slice())
             .map_err(storage_error)
@@ -84,46 +154,7 @@ impl KeyPair {
                 .get_secret()
                 .map_err(|_| CryptoError::KeyRestoreFailed)?,
         );
-
-        if record.len() < 9 || &record[0..4] != KEM_RECORD_MAGIC || record[4] != KEM_RECORD_VERSION
-        {
-            return Err(CryptoError::KeyRestoreFailed);
-        }
-
-        let public_len = u16::from_be_bytes([record[5], record[6]]) as usize;
-        let private_len = u16::from_be_bytes([record[7], record[8]]) as usize;
-        let expected_len = 9usize
-            .checked_add(public_len)
-            .and_then(|length| length.checked_add(private_len))
-            .ok_or(CryptoError::KeyRestoreFailed)?;
-
-        if record.len() != expected_len || public_len != 1184 || private_len == 0 {
-            return Err(CryptoError::KeyRestoreFailed);
-        }
-
-        let public_end = 9 + public_len;
-        let public_key = record[9..public_end].to_vec();
-        let decapsulation_key = DecapsulationKey::new(&ML_KEM_768, &record[public_end..])
-            .map_err(|_| CryptoError::KeyRestoreFailed)?;
-
-        // AWS-LC documents that restored decapsulation keys do not carry the
-        // public component. Verify the separately stored public/private pair.
-        let encapsulation_key = EncapsulationKey::new(&ML_KEM_768, &public_key)
-            .map_err(|_| CryptoError::KeyRestoreFailed)?;
-        let (ciphertext, encapsulated_secret) = encapsulation_key
-            .encapsulate()
-            .map_err(|_| CryptoError::KeyRestoreFailed)?;
-        let decapsulated_secret = decapsulation_key
-            .decapsulate(Ciphertext::from(ciphertext.as_ref()))
-            .map_err(|_| CryptoError::KeyRestoreFailed)?;
-        if encapsulated_secret.as_ref() != decapsulated_secret.as_ref() {
-            return Err(CryptoError::KeyRestoreFailed);
-        }
-
-        Ok(Self {
-            decapsulation_key,
-            public_key,
-        })
+        decode_kem_keypair(record.as_slice())
     }
 
     /// Delete the stored ML-KEM key from the native OS credential store.
@@ -137,12 +168,7 @@ impl KeyPair {
 impl SigningIdentity {
     /// Store an ML-DSA-65 private key as PKCS#8 in the native OS credential store.
     pub fn store_in_os_keyring(&self, identity_id: &str) -> Result<(), CryptoError> {
-        let pkcs8 = self
-            .private_key
-            .to_pkcs8v1()
-            .map_err(|_| CryptoError::KeyStorageFailed)?;
-        let secret = Zeroizing::new(pkcs8.as_ref().to_vec());
-
+        let secret = encode_signing_identity(self)?;
         keyring_entry("mldsa", identity_id)?
             .set_secret(secret.as_slice())
             .map_err(storage_error)
@@ -155,19 +181,7 @@ impl SigningIdentity {
                 .get_secret()
                 .map_err(|_| CryptoError::KeyRestoreFailed)?,
         );
-        let private_key = PqdsaKeyPair::from_pkcs8(&ML_DSA_65_SIGNING, secret.as_slice())
-            .map_err(|_| CryptoError::KeyRestoreFailed)?;
-        let public_key_der = private_key
-            .public_key()
-            .as_der()
-            .map_err(|_| CryptoError::KeyRestoreFailed)?
-            .as_ref()
-            .to_vec();
-
-        Ok(Self {
-            private_key,
-            public_key_der,
-        })
+        decode_signing_identity(secret.as_slice())
     }
 
     /// Delete the stored ML-DSA key from the native OS credential store.
@@ -177,7 +191,6 @@ impl SigningIdentity {
             .map_err(|_| CryptoError::KeyStorageFailed)
     }
 }
-
 impl SigningIdentity {
     /// Sign a key-rotation statement for the trusted sender registry.
     pub fn sign_key_rotation(
