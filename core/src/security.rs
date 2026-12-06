@@ -191,6 +191,7 @@ impl SigningIdentity {
             .map_err(|_| CryptoError::KeyStorageFailed)
     }
 }
+
 impl SigningIdentity {
     /// Sign a key-rotation statement for the trusted sender registry.
     pub fn sign_key_rotation(
@@ -1011,6 +1012,41 @@ fn revocation_statement(sender_id: &str, key_id: &str) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::{encrypt_for_recipient, generate_keypair};
+
+    #[test]
+    fn ml_kem_key_material_serialization_roundtrip() {
+        let original = generate_keypair().unwrap();
+        let record = encode_kem_keypair(&original).unwrap();
+        let restored = decode_kem_keypair(record.as_slice()).unwrap();
+
+        let (ciphertext, sender_secret) = crate::encapsulate(&original.public_key).unwrap();
+        let receiver_secret = crate::decapsulate(&restored, &ciphertext).unwrap();
+        assert_eq!(sender_secret.as_ref(), receiver_secret.as_ref());
+        assert_eq!(original.public_key, restored.public_key);
+    }
+
+    #[test]
+    fn ml_kem_key_material_rejects_mismatched_public_key() {
+        let original = generate_keypair().unwrap();
+        let mut record = encode_kem_keypair(&original).unwrap();
+        record[9] ^= 1;
+        assert_eq!(
+            decode_kem_keypair(record.as_slice()).err(),
+            Some(CryptoError::KeyRestoreFailed)
+        );
+    }
+
+    #[test]
+    fn ml_dsa_pkcs8_serialization_roundtrip() {
+        let original = SigningIdentity::generate().unwrap();
+        let secret = encode_signing_identity(&original).unwrap();
+        let restored = decode_signing_identity(secret.as_slice()).unwrap();
+
+        assert_eq!(original.public_key_der(), restored.public_key_der());
+        let message = b"key storage roundtrip";
+        let signature = original.sign(message).unwrap();
+        verify_signature(restored.public_key_der(), message, &signature).unwrap();
+    }
 
     #[test]
     fn protocol_v2_roundtrip_binds_sender_key_and_expiry() {
