@@ -1189,6 +1189,52 @@ mod tests {
     }
 
     #[test]
+    fn persistent_replay_is_atomic_across_connections() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "quantumshield-replay-race-{}-{unique}.sqlite",
+            std::process::id()
+        ));
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let sender = [11u8; 32];
+        let recipient = [12u8; 32];
+        let message_id = [13u8; MESSAGE_ID_LEN];
+
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                let path = path.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    let mut store = PersistentReplayStore::open(path).unwrap();
+                    barrier.wait();
+                    store.process_once(&sender, &recipient, &message_id, || Ok(1))
+                })
+            })
+            .collect();
+
+        let results: Vec<_> = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect();
+
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| **result == Err(CryptoError::ReplayDetected))
+                .count(),
+            1
+        );
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(path.with_extension("sqlite-shm"));
+    }
+
+    #[test]
     fn persistent_replay_is_namespaced_by_sender_fingerprint() {
         let mut store = PersistentReplayStore::in_memory().unwrap();
         let message_id = [3u8; MESSAGE_ID_LEN];
