@@ -1309,29 +1309,17 @@ mod tests {
             .pin_sender("carol", "key-1", original.public_key_der(), 1, 1000)
             .unwrap();
 
-        let forged = attacker
-            .sign_key_rotation(
-                "carol",
-                "key-1",
-                "key-2",
-                replacement.public_key_der(),
-                100,
-                2000,
-            )
-            .unwrap();
+        let rotation = SenderKeyRotation {
+            sender_id: "carol",
+            old_key_id: "key-1",
+            new_key_id: "key-2",
+            new_public_key_der: replacement.public_key_der(),
+            not_before: 100,
+            not_after: 2000,
+        };
+        let forged = attacker.sign_key_rotation(&rotation).unwrap();
 
-        assert_eq!(
-            registry.rotate_sender_key(
-                &SenderKeyRotation {
-                    sender_id: "carol",
-                    old_key_id: "key-1",
-                    new_key_id: "key-2",
-                    new_public_key_der: replacement.public_key_der(),
-                    not_before: 100,
-                    not_after: 2000,
-                },
-                &forged,
-            ),
+        assert_eq!(registry.rotate_sender_key(&rotation, &forged),
             Err(CryptoError::KeyLifecycleFailed)
         );
         assert_eq!(
@@ -1354,30 +1342,17 @@ mod tests {
             .pin_sender("bob", "key-1", old_sender.public_key_der(), 1, 1000)
             .unwrap();
 
-        let signature = old_sender
-            .sign_key_rotation(
-                "bob",
-                "key-1",
-                "key-2",
-                new_sender.public_key_der(),
-                100,
-                2000,
-            )
-            .unwrap();
+        let rotation = SenderKeyRotation {
+            sender_id: "bob",
+            old_key_id: "key-1",
+            new_key_id: "key-2",
+            new_public_key_der: new_sender.public_key_der(),
+            not_before: 100,
+            not_after: 2000,
+        };
+        let signature = old_sender.sign_key_rotation(&rotation).unwrap();
 
-        registry
-            .rotate_sender_key(
-                &SenderKeyRotation {
-                    sender_id: "bob",
-                    old_key_id: "key-1",
-                    new_key_id: "key-2",
-                    new_public_key_der: new_sender.public_key_der(),
-                    not_before: 100,
-                    not_after: 2000,
-                },
-                &signature,
-            )
-            .unwrap();
+        registry.rotate_sender_key(&rotation, &signature).unwrap();
 
         assert_eq!(
             registry.resolve_key("bob", "key-1", 500, false),
