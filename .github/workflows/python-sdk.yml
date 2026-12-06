@@ -1,0 +1,54 @@
+name: Python SDK CI
+
+on:
+  push:
+    branches: [feat/python-sdk]
+  pull_request:
+    branches: [main, security/domain-separated-signatures]
+
+permissions:
+  contents: read
+
+jobs:
+  python-sdk:
+    name: Build and test Python SDK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check Rust formatting
+        run: |
+          cargo fmt --manifest-path core/Cargo.toml -- --check
+          cargo fmt --manifest-path bindings/python/Cargo.toml -- --check
+
+      - name: Create virtual environment and install Maturin
+        working-directory: bindings/python
+        run: |
+          python -m venv .venv
+          . .venv/bin/activate
+          python -m pip install --upgrade pip
+          python -m pip install "maturin>=1.9.4,<2.0"
+
+      - name: Build and install SDK
+        working-directory: bindings/python
+        run: |
+          . .venv/bin/activate
+          maturin develop
+
+      - name: Run SDK tests
+        working-directory: bindings/python
+        run: |
+          . .venv/bin/activate
+          python -m unittest discover -s tests -v
