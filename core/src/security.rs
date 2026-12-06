@@ -1144,6 +1144,51 @@ mod tests {
     }
 
     #[test]
+    fn persistent_replay_survives_store_reopen() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "quantumshield-replay-{}-{unique}.sqlite",
+            std::process::id()
+        ));
+        let fingerprint = [4u8; 32];
+        let recipient_fingerprint = [5u8; 32];
+        let message_id = [6u8; MESSAGE_ID_LEN];
+
+        {
+            let mut store = PersistentReplayStore::open(&path).unwrap();
+            assert_eq!(
+                store.process_once(
+                    &fingerprint,
+                    &recipient_fingerprint,
+                    &message_id,
+                    || Ok(()),
+                ),
+                Ok(())
+            );
+        }
+
+        {
+            let mut reopened = PersistentReplayStore::open(&path).unwrap();
+            assert_eq!(
+                reopened.process_once(
+                    &fingerprint,
+                    &recipient_fingerprint,
+                    &message_id,
+                    || Ok(()),
+                ),
+                Err(CryptoError::ReplayDetected)
+            );
+        }
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(path.with_extension("sqlite-shm"));
+    }
+
+    #[test]
     fn persistent_replay_is_namespaced_by_sender_fingerprint() {
         let mut store = PersistentReplayStore::in_memory().unwrap();
         let message_id = [3u8; MESSAGE_ID_LEN];
