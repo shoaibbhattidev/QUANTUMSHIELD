@@ -205,9 +205,10 @@ impl PersistentReplayStore {
             .execute_batch(
                 "CREATE TABLE IF NOT EXISTS replay_records (
                     sender_fingerprint BLOB NOT NULL,
+                    recipient_fingerprint BLOB NOT NULL,
                     message_id BLOB NOT NULL,
                     accepted_at INTEGER NOT NULL DEFAULT (unixepoch()),
-                    PRIMARY KEY (sender_fingerprint, message_id)
+                    PRIMARY KEY (sender_fingerprint, recipient_fingerprint, message_id)
                  ) WITHOUT ROWID;",
             )
             .map_err(|_| CryptoError::PersistentStoreFailed)?;
@@ -220,6 +221,7 @@ impl PersistentReplayStore {
     fn process_once<T>(
         &mut self,
         sender_fingerprint: &[u8],
+        recipient_fingerprint: &[u8],
         message_id: &[u8; MESSAGE_ID_LEN],
         operation: impl FnOnce() -> Result<T, CryptoError>,
     ) -> Result<T, CryptoError> {
@@ -232,9 +234,15 @@ impl PersistentReplayStore {
             .query_row(
                 "SELECT EXISTS(
                     SELECT 1 FROM replay_records
-                    WHERE sender_fingerprint = ?1 AND message_id = ?2
+                    WHERE sender_fingerprint = ?1
+                      AND recipient_fingerprint = ?2
+                      AND message_id = ?3
                  )",
-                params![sender_fingerprint, message_id.as_slice()],
+                params![
+                    sender_fingerprint,
+                    recipient_fingerprint,
+                    message_id.as_slice()
+                ],
                 |row| row.get(0),
             )
             .map_err(|_| CryptoError::PersistentStoreFailed)?;
@@ -247,9 +255,14 @@ impl PersistentReplayStore {
 
         transaction
             .execute(
-                "INSERT INTO replay_records (sender_fingerprint, message_id)
-                 VALUES (?1, ?2)",
-                params![sender_fingerprint, message_id.as_slice()],
+                "INSERT INTO replay_records
+                 (sender_fingerprint, recipient_fingerprint, message_id)
+                 VALUES (?1, ?2, ?3)",
+                params![
+                    sender_fingerprint,
+                    recipient_fingerprint,
+                    message_id.as_slice()
+                ],
             )
             .map_err(|_| CryptoError::PersistentStoreFailed)?;
 
@@ -282,8 +295,14 @@ pub fn decrypt_for_recipient_persistent(
 
     let sender_fingerprint = digest(&SHA256, trusted_sender_public_key_der);
     let sender_fingerprint = sender_fingerprint.as_ref();
+    let recipient_fingerprint = digest(&SHA256, &recipient_keypair.public_key);
+    let recipient_fingerprint = recipient_fingerprint.as_ref();
 
-    replay_store.process_once(sender_fingerprint, &packet.message_id, || {
+    replay_store.process_once(
+        sender_fingerprint,
+        recipient_fingerprint,
+        &packet.message_id,
+        || {
         let shared_secret = decapsulate(recipient_keypair, &packet.kem_ciphertext)?;
         let packet_aad = build_packet_aad(
             packet.version,
@@ -296,8 +315,9 @@ pub fn decrypt_for_recipient_persistent(
             nonce: packet.nonce,
             ciphertext: packet.ciphertext.clone(),
         };
-        decrypt(&shared_secret, &encrypted, &packet_aad)
-    })
+            decrypt(&shared_secret, &encrypted, &packet_aad)
+        },
+    )
 }
 
 /// Resolve a sender's pinned key and decrypt with durable replay protection.
@@ -687,15 +707,15 @@ mod tests {
         let fingerprint = [7u8; 32];
         let message_id = [9u8; MESSAGE_ID_LEN];
 
-        let failed = store.process_once(&fingerprint, &message_id, || {
+        let failed = store.process_once(&fingerprint, &[8u8; 32], &message_id, || {
             Err::<(), _>(CryptoError::DecryptionFailed)
         });
         assert_eq!(failed, Err(CryptoError::DecryptionFailed));
 
-        let accepted = store.process_once(&fingerprint, &message_id, || Ok(42));
+        let accepted = store.process_once(&fingerprint, &[8u8; 32], &message_id, || Ok(42));
         assert_eq!(accepted, Ok(42));
 
-        let replay = store.process_once(&fingerprint, &message_id, || Ok(43));
+        let replay = store.process_once(&fingerprint, &[8u8; 32], &message_id, || Ok(43));
         assert_eq!(replay, Err(CryptoError::ReplayDetected));
     }
 
@@ -704,8 +724,8 @@ mod tests {
         let mut store = PersistentReplayStore::in_memory().unwrap();
         let message_id = [3u8; MESSAGE_ID_LEN];
 
-        assert_eq!(store.process_once(&[1u8; 32], &message_id, || Ok(1)), Ok(1));
-        assert_eq!(store.process_once(&[2u8; 32], &message_id, || Ok(2)), Ok(2));
+        assert_eq!(store.process_once(&[1u8; 32], &[8u8; 32], &message_id, || Ok(1)), Ok(1));
+        assert_eq!(store.process_once(&[2u8; 32], &[8u8; 32], &message_id, || Ok(2)), Ok(2));
     }
 
     #[test]
