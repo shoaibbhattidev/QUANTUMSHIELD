@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::encoding::AsDer;
-use aws_lc_rs::kem::{DecapsulationKey, ML_KEM_768};
+use aws_lc_rs::kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_768};
 use aws_lc_rs::signature::{ML_DSA_65_SIGNING, PqdsaKeyPair};
 use keyring::Entry;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -105,6 +105,20 @@ impl KeyPair {
         let public_key = record[9..public_end].to_vec();
         let decapsulation_key = DecapsulationKey::new(&ML_KEM_768, &record[public_end..])
             .map_err(|_| CryptoError::KeyRestoreFailed)?;
+
+        // AWS-LC documents that restored decapsulation keys do not carry the
+        // public component. Verify the separately stored public/private pair.
+        let encapsulation_key = EncapsulationKey::new(&ML_KEM_768, &public_key)
+            .map_err(|_| CryptoError::KeyRestoreFailed)?;
+        let (ciphertext, encapsulated_secret) = encapsulation_key
+            .encapsulate()
+            .map_err(|_| CryptoError::KeyRestoreFailed)?;
+        let decapsulated_secret = decapsulation_key
+            .decapsulate(Ciphertext::from(ciphertext.as_ref()))
+            .map_err(|_| CryptoError::KeyRestoreFailed)?;
+        if encapsulated_secret.as_ref() != decapsulated_secret.as_ref() {
+            return Err(CryptoError::KeyRestoreFailed);
+        }
 
         Ok(Self {
             decapsulation_key,
