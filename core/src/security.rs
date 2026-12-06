@@ -203,9 +203,7 @@ impl SigningIdentity {
             rotation.not_before,
             rotation.not_after,
         )?;
-        if !valid_identifier(rotation.old_key_id)
-            || rotation.old_key_id == rotation.new_key_id
-        {
+        if !valid_identifier(rotation.old_key_id) || rotation.old_key_id == rotation.new_key_id {
             return Err(CryptoError::InvalidInput);
         }
         let statement = rotation_statement(
@@ -765,9 +763,7 @@ impl TrustedSenderRegistry {
             rotation.not_before,
             rotation.not_after,
         )?;
-        if rotation.old_key_id == rotation.new_key_id
-            || !valid_identifier(rotation.old_key_id)
-        {
+        if rotation.old_key_id == rotation.new_key_id || !valid_identifier(rotation.old_key_id) {
             return Err(CryptoError::InvalidInput);
         }
 
@@ -1319,7 +1315,8 @@ mod tests {
         };
         let forged = attacker.sign_key_rotation(&rotation).unwrap();
 
-        assert_eq!(registry.rotate_sender_key(&rotation, &forged),
+        assert_eq!(
+            registry.rotate_sender_key(&rotation, &forged),
             Err(CryptoError::KeyLifecycleFailed)
         );
         assert_eq!(
