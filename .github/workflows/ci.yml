@@ -24,10 +24,13 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
 
       - name: Check formatting
         run: cargo fmt --manifest-path core/Cargo.toml -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --manifest-path core/Cargo.toml --all-targets --locked -- -D warnings
 
       - name: Build
         run: cargo build --manifest-path core/Cargo.toml --locked
