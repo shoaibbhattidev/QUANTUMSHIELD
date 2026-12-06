@@ -111,9 +111,7 @@ fn decode_kem_keypair(record: &[u8]) -> Result<KeyPair, CryptoError> {
     })
 }
 
-fn encode_signing_identity(
-    identity: &SigningIdentity,
-) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+fn encode_signing_identity(identity: &SigningIdentity) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
     let pkcs8 = identity
         .private_key
         .to_pkcs8v1()
