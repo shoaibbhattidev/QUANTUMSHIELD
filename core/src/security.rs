@@ -194,34 +194,30 @@ impl SigningIdentity {
     /// Sign a key-rotation statement for the trusted sender registry.
     pub fn sign_key_rotation(
         &self,
-        sender_id: &str,
-        old_key_id: &str,
-        new_key_id: &str,
-        new_public_key_der: &[u8],
-        not_before: i64,
-        not_after: i64,
+        rotation: &SenderKeyRotation<'_>,
     ) -> Result<Vec<u8>, CryptoError> {
         validate_sender_record(
-            sender_id,
-            new_key_id,
-            new_public_key_der,
-            not_before,
-            not_after,
+            rotation.sender_id,
+            rotation.new_key_id,
+            rotation.new_public_key_der,
+            rotation.not_before,
+            rotation.not_after,
         )?;
-        if !valid_identifier(old_key_id) || old_key_id == new_key_id {
+        if !valid_identifier(rotation.old_key_id)
+            || rotation.old_key_id == rotation.new_key_id
+        {
             return Err(CryptoError::InvalidInput);
         }
         let statement = rotation_statement(
-            sender_id,
-            old_key_id,
-            new_key_id,
-            new_public_key_der,
-            not_before,
-            not_after,
+            rotation.sender_id,
+            rotation.old_key_id,
+            rotation.new_key_id,
+            rotation.new_public_key_der,
+            rotation.not_before,
+            rotation.not_after,
         )?;
         self.sign(&statement)
     }
-
     /// Sign a key-revocation statement. This is useful when the current
     /// signing key is still trusted; compromised-key revocation must use
     /// the separately authenticated administrative path.
