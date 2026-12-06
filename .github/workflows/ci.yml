@@ -30,7 +30,7 @@ jobs:
         run: cargo fmt --manifest-path core/Cargo.toml -- --check
 
       - name: Build
-        run: cargo build --manifest-path core/Cargo.toml
+        run: cargo build --manifest-path core/Cargo.toml --locked
 
       - name: Run tests
-        run: cargo test --manifest-path core/Cargo.toml
+        run: cargo test --manifest-path core/Cargo.toml --locked
