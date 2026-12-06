@@ -351,7 +351,7 @@ const V2_SIGNATURE_DOMAIN: &[u8] = b"QUANTUMSHIELD-SIGNATURE-v2";
 const V2_HEADER_LEN: usize = 35;
 const MAX_V2_LIFETIME_SECONDS: i64 = 30 * 24 * 60 * 60;
 const MAX_CLOCK_SKEW_SECONDS: i64 = 5 * 60;
-const MAX_V2_PACKET_SIZE: usize = crate::MAX_PACKET_SIZE + 512;
+const MAX_V2_PACKET_SIZE: usize = crate::MAX_PACKET_SIZE + 4096;
 
 /// Protocol v2 envelope. It keeps the v1 encrypted packet intact while
 /// authenticating sender ID, key ID, creation time, and expiry in an outer
@@ -554,7 +554,7 @@ pub fn decrypt_for_recipient_v2(
     envelope.validate_metadata()?;
     if now < 0
         || envelope.created_at > now.saturating_add(MAX_CLOCK_SKEW_SECONDS)
-        || now > envelope.expires_at
+        || now >= envelope.expires_at
     {
         return Err(CryptoError::InvalidPacketFormat);
     }
@@ -933,6 +933,92 @@ fn revocation_statement(sender_id: &str, key_id: &str) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::{encrypt_for_recipient, generate_keypair, SigningIdentity};
+
+    #[test]
+    fn protocol_v2_roundtrip_binds_sender_key_and_expiry() {
+        let receiver = generate_keypair().unwrap();
+        let sender = SigningIdentity::generate().unwrap();
+        let mut registry = TrustedSenderRegistry::in_memory().unwrap();
+        registry
+            .pin_sender("alice", "signing-1", sender.public_key_der(), 100, 200)
+            .unwrap();
+
+        let envelope = encrypt_for_recipient_v2(
+            &receiver.public_key,
+            &sender,
+            "alice",
+            "signing-1",
+            b"v2 authenticated envelope",
+            b"metadata",
+            110,
+            150,
+        )
+        .unwrap();
+
+        let bytes = envelope.to_bytes().unwrap();
+        let parsed = ProtocolV2Packet::from_bytes(&bytes).unwrap();
+        assert_eq!(parsed, envelope);
+
+        let mut replay_store = PersistentReplayStore::in_memory().unwrap();
+        let plaintext = decrypt_for_recipient_v2(
+            &receiver,
+            &registry,
+            &parsed,
+            120,
+            b"metadata",
+            &mut replay_store,
+        )
+        .unwrap();
+        assert_eq!(plaintext, b"v2 authenticated envelope");
+
+        assert_eq!(
+            decrypt_for_recipient_v2(
+                &receiver,
+                &registry,
+                &parsed,
+                150,
+                b"metadata",
+                &mut replay_store,
+            ),
+            Err(CryptoError::InvalidPacketFormat)
+        );
+    }
+
+    #[test]
+    fn protocol_v2_rejects_untrusted_sender_key_id() {
+        let receiver = generate_keypair().unwrap();
+        let sender = SigningIdentity::generate().unwrap();
+        let attacker = SigningIdentity::generate().unwrap();
+        let mut registry = TrustedSenderRegistry::in_memory().unwrap();
+        registry
+            .pin_sender("alice", "signing-1", attacker.public_key_der(), 100, 200)
+            .unwrap();
+
+        let envelope = encrypt_for_recipient_v2(
+            &receiver.public_key,
+            &sender,
+            "alice",
+            "signing-1",
+            b"must not decrypt",
+            b"",
+            110,
+            150,
+        )
+        .unwrap();
+
+        let mut replay_store = PersistentReplayStore::in_memory().unwrap();
+        assert_eq!(
+            decrypt_for_recipient_v2(
+                &receiver,
+                &registry,
+                &envelope,
+                120,
+                b"",
+                &mut replay_store,
+            ),
+            Err(CryptoError::SignatureVerificationFailed)
+        );
+    }
 
     #[test]
     fn persistent_replay_store_rejects_duplicate_and_keeps_failed_attempt_retryable() {
