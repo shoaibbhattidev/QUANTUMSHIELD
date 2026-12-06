@@ -1284,7 +1284,13 @@ mod tests {
         {
             let mut registry = TrustedSenderRegistry::open(&path).unwrap();
             registry
-                .pin_sender("persisted-sender", "key-1", sender.public_key_der(), 10, 100)
+                .pin_sender(
+                    "persisted-sender",
+                    "key-1",
+                    sender.public_key_der(),
+                    10,
+                    100,
+                )
                 .unwrap();
         }
 
