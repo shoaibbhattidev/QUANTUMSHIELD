@@ -17,3 +17,10 @@ path = "fuzz_targets/parse_packet.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "parse_protocol_v2_packet"
+path = "fuzz_targets/parse_protocol_v2_packet.rs"
+test = false
+doc = false
+bench = false
