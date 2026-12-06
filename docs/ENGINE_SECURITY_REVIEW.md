@@ -79,7 +79,7 @@ License enforcement is intentionally deferred because the repository has not dec
 
 ### 7. External cryptographic audit
 
-<badge>Pending independent auditor</badge>
+**Pending independent auditor**
 
 An independent reviewer must examine protocol design, implementation, dependency configuration, key lifecycle, side channels, failure behavior, and test evidence. Passing CI or adding a self-review document is not an external audit.
 
