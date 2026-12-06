@@ -13,8 +13,8 @@ permissions:
   contents: read
 
 jobs:
-  cargo-audit:
-    name: RustSec advisory audit
+  security-audit:
+    name: Advisory, license and dependency policy
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -23,8 +23,18 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Generate dependency lockfile
+        run: cargo generate-lockfile --manifest-path core/Cargo.toml
+
       - name: Install cargo-audit
         uses: taiki-e/install-action@cargo-audit
 
-      - name: Audit Rust dependencies
+      - name: Audit RustSec advisories
         run: cargo audit --file core/Cargo.lock
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@cargo-deny
+
+      - name: Check licenses, duplicate crates, advisories and sources
+        working-directory: core
+        run: cargo deny check
