@@ -61,7 +61,7 @@ The SQLite replay store uses an immediate transaction and a uniqueness key conta
 
 Authentication/decryption and durable replay insertion are performed inside the same write transaction. Plaintext is returned only after the insert commits. Failed decryption rolls back and does not consume the message ID.
 
-Replay records are not automatically expired. Protocol v1 has no authenticated expiry, and v2 replay retention must be coordinated with the protocol's signed expiry and a future, separately reviewed cleanup policy. Deleting records prematurely can re-enable replay.
+Replay records are not automatically expired. Protocol v1 has no authenticated expiry, and v2 replay retention must be coordinated with the protocol's signed expiry and a future, separately reviewed cleanup policy. Deleting records prematurely can re-enable replay. Unauthorized deletion or rollback of the SQLite replay database can also undo local replay history; production deployments must protect it with filesystem access controls and, where required, independently anchored backups/checkpoints.
 
 ## Key storage
 
