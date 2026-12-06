@@ -390,30 +390,6 @@ pub fn decrypt_for_recipient_persistent(
     )
 }
 
-/// Resolve a sender's pinned key and decrypt with durable replay protection.
-/// The caller supplies sender/key IDs from its authenticated application context.
-/// Protocol v1 does not carry these identifiers or an authenticated creation time.
-pub fn decrypt_for_recipient_from_registry(
-    recipient_keypair: &KeyPair,
-    registry: &TrustedSenderRegistry,
-    sender_id: &str,
-    key_id: &str,
-    key_validity_time: i64,
-    allow_retired: bool,
-    packet: &EncryptedPacket,
-    associated_data: &[u8],
-    replay_store: &mut PersistentReplayStore,
-) -> Result<Vec<u8>, CryptoError> {
-    let trusted_key = registry.resolve_key(sender_id, key_id, key_validity_time, allow_retired)?;
-    decrypt_for_recipient_persistent(
-        recipient_keypair,
-        &trusted_key,
-        packet,
-        associated_data,
-        replay_store,
-    )
-}
-
 const V2_PACKET_MAGIC: &[u8; 4] = b"QSV2";
 const V2_SIGNATURE_DOMAIN: &[u8] = b"QUANTUMSHIELD-SIGNATURE-v2";
 const V2_HEADER_LEN: usize = 35;
@@ -574,24 +550,30 @@ impl ProtocolV2Packet {
     }
 }
 
+/// Authenticated metadata for a protocol v2 envelope.
+#[derive(Debug, Clone, Copy)]
+pub struct V2EnvelopeMetadata<'a> {
+    pub sender_id: &'a str,
+    pub sender_key_id: &'a str,
+    pub created_at: i64,
+    pub expires_at: i64,
+}
+
 /// Encrypt a message in the protocol v2 envelope. The caller must use a
 /// sender/key ID already registered by the receiver through an authenticated
 /// trust bootstrap process.
 pub fn encrypt_for_recipient_v2(
     recipient_public_key: &[u8],
     sender_identity: &SigningIdentity,
-    sender_id: &str,
-    sender_key_id: &str,
+    metadata: V2EnvelopeMetadata<'_>,
     plaintext: &[u8],
     associated_data: &[u8],
-    created_at: i64,
-    expires_at: i64,
 ) -> Result<ProtocolV2Packet, CryptoError> {
-    if !valid_identifier(sender_id)
-        || !valid_identifier(sender_key_id)
-        || created_at < 0
-        || expires_at <= created_at
-        || expires_at - created_at > MAX_V2_LIFETIME_SECONDS
+    if !valid_identifier(metadata.sender_id)
+        || !valid_identifier(metadata.sender_key_id)
+        || metadata.created_at < 0
+        || metadata.expires_at <= metadata.created_at
+        || metadata.expires_at - metadata.created_at > MAX_V2_LIFETIME_SECONDS
     {
         return Err(CryptoError::InvalidInput);
     }
@@ -603,10 +585,10 @@ pub fn encrypt_for_recipient_v2(
         associated_data,
     )?;
     let mut envelope = ProtocolV2Packet {
-        sender_id: sender_id.to_owned(),
-        sender_key_id: sender_key_id.to_owned(),
-        created_at,
-        expires_at,
+        sender_id: metadata.sender_id.to_owned(),
+        sender_key_id: metadata.sender_key_id.to_owned(),
+        created_at: metadata.created_at,
+        expires_at: metadata.expires_at,
         packet,
         signature: vec![0u8; crate::ML_DSA_SIGNATURE_LEN],
     };
@@ -668,6 +650,17 @@ impl SenderKeyStatus {
             Self::Revoked => 2,
         }
     }
+}
+
+/// Authenticated signing-key rotation request.
+#[derive(Debug, Clone, Copy)]
+pub struct SenderKeyRotation<'a> {
+    pub sender_id: &'a str,
+    pub old_key_id: &'a str,
+    pub new_key_id: &'a str,
+    pub new_public_key_der: &'a [u8],
+    pub not_before: i64,
+    pub not_after: i64,
 }
 
 /// SQLite-backed pinset and key lifecycle registry.
@@ -766,22 +759,19 @@ impl TrustedSenderRegistry {
     /// key IDs, new-key fingerprint, and validity interval.
     pub fn rotate_sender_key(
         &mut self,
-        sender_id: &str,
-        old_key_id: &str,
-        new_key_id: &str,
-        new_public_key_der: &[u8],
-        not_before: i64,
-        not_after: i64,
+        rotation: &SenderKeyRotation<'_>,
         old_key_signature: &[u8],
     ) -> Result<(), CryptoError> {
         validate_sender_record(
-            sender_id,
-            new_key_id,
-            new_public_key_der,
-            not_before,
-            not_after,
+            rotation.sender_id,
+            rotation.new_key_id,
+            rotation.new_public_key_der,
+            rotation.not_before,
+            rotation.not_after,
         )?;
-        if old_key_id == new_key_id || !valid_identifier(old_key_id) {
+        if rotation.old_key_id == rotation.new_key_id
+            || !valid_identifier(rotation.old_key_id)
+        {
             return Err(CryptoError::InvalidInput);
         }
 
@@ -793,8 +783,8 @@ impl TrustedSenderRegistry {
         let old_public_key: Vec<u8> = transaction
             .query_row(
                 "SELECT public_key_der FROM sender_keys
-                 WHERE sender_id = ?1 AND key_id = ?2 AND status = 0",
-                params![sender_id, old_key_id],
+                 WHERE rotation.sender_id = ?1 AND key_id = ?2 AND status = 0",
+                params![rotation.sender_id, rotation.old_key_id],
                 |row| row.get(0),
             )
             .optional()
@@ -802,38 +792,38 @@ impl TrustedSenderRegistry {
             .ok_or(CryptoError::SenderNotTrusted)?;
 
         let statement = rotation_statement(
-            sender_id,
-            old_key_id,
-            new_key_id,
-            new_public_key_der,
-            not_before,
-            not_after,
+            rotation.sender_id,
+            rotation.old_key_id,
+            rotation.new_key_id,
+            rotation.new_public_key_der,
+            rotation.not_before,
+            rotation.not_after,
         )?;
         verify_signature(&old_public_key, &statement, old_key_signature)
             .map_err(|_| CryptoError::KeyLifecycleFailed)?;
 
-        let fingerprint = digest(&SHA256, new_public_key_der);
+        let fingerprint = digest(&SHA256, rotation.new_public_key_der);
 
         transaction
             .execute(
                 "UPDATE sender_keys SET status = 1
-                 WHERE sender_id = ?1 AND key_id = ?2 AND status = 0",
-                params![sender_id, old_key_id],
+                 WHERE rotation.sender_id = ?1 AND key_id = ?2 AND status = 0",
+                params![rotation.sender_id, rotation.old_key_id],
             )
             .map_err(|_| CryptoError::PersistentStoreFailed)?;
 
         transaction
             .execute(
                 "INSERT INTO sender_keys
-                 (sender_id, key_id, public_key_der, fingerprint, status, not_before, not_after)
+                 (rotation.sender_id, key_id, public_key_der, fingerprint, status, rotation.not_before, rotation.not_after)
                  VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)",
                 params![
-                    sender_id,
-                    new_key_id,
-                    new_public_key_der,
+                    rotation.sender_id,
+                    rotation.new_key_id,
+                    rotation.new_public_key_der,
                     fingerprint.as_ref(),
-                    not_before,
-                    not_after
+                    rotation.not_before,
+                    rotation.not_after
                 ],
             )
             .map_err(|_| CryptoError::KeyLifecycleFailed)?;
