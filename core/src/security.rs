@@ -18,8 +18,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     build_packet_aad, decapsulate, decrypt, verify_signature, CryptoError, EncryptedMessage,
-    EncryptedPacket, KeyPair, ReplayCache, SigningIdentity, AES_GCM_NONCE_LEN,
-    HKDF_SALT_LEN, MESSAGE_ID_LEN,
+    EncryptedPacket, KeyPair, SigningIdentity, MESSAGE_ID_LEN,
 };
 
 const KEYRING_SERVICE: &str = "com.quantumshield.keys.v1";
@@ -299,6 +298,31 @@ pub fn decrypt_for_recipient_persistent(
         };
         decrypt(&shared_secret, &encrypted, &packet_aad)
     })
+}
+
+/// Resolve a sender's pinned key and decrypt with durable replay protection.
+/// The caller supplies sender/key IDs from its authenticated application context.
+/// Protocol v1 does not carry these identifiers or an authenticated creation time.
+pub fn decrypt_for_recipient_from_registry(
+    recipient_keypair: &KeyPair,
+    registry: &TrustedSenderRegistry,
+    sender_id: &str,
+    key_id: &str,
+    key_validity_time: i64,
+    allow_retired: bool,
+    packet: &EncryptedPacket,
+    associated_data: &[u8],
+    replay_store: &mut PersistentReplayStore,
+) -> Result<Vec<u8>, CryptoError> {
+    let trusted_key =
+        registry.resolve_key(sender_id, key_id, key_validity_time, allow_retired)?;
+    decrypt_for_recipient_persistent(
+        recipient_keypair,
+        &trusted_key,
+        packet,
+        associated_data,
+        replay_store,
+    )
 }
 
 /// Status of a sender signing key in the local trust registry.
