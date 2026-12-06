@@ -166,6 +166,53 @@ impl SigningIdentity {
     }
 }
 
+impl SigningIdentity {
+    /// Sign a key-rotation statement for the trusted sender registry.
+    pub fn sign_key_rotation(
+        &self,
+        sender_id: &str,
+        old_key_id: &str,
+        new_key_id: &str,
+        new_public_key_der: &[u8],
+        not_before: i64,
+        not_after: i64,
+    ) -> Result<Vec<u8>, CryptoError> {
+        validate_sender_record(
+            sender_id,
+            new_key_id,
+            new_public_key_der,
+            not_before,
+            not_after,
+        )?;
+        if !valid_identifier(old_key_id) || old_key_id == new_key_id {
+            return Err(CryptoError::InvalidInput);
+        }
+        let statement = rotation_statement(
+            sender_id,
+            old_key_id,
+            new_key_id,
+            new_public_key_der,
+            not_before,
+            not_after,
+        )?;
+        self.sign(&statement)
+    }
+
+    /// Sign a key-revocation statement. This is useful when the current
+    /// signing key is still trusted; compromised-key revocation must use
+    /// the separately authenticated administrative path.
+    pub fn sign_key_revocation(
+        &self,
+        sender_id: &str,
+        key_id: &str,
+    ) -> Result<Vec<u8>, CryptoError> {
+        if !valid_identifier(sender_id) || !valid_identifier(key_id) {
+            return Err(CryptoError::InvalidInput);
+        }
+        self.sign(&revocation_statement(sender_id, key_id))
+    }
+}
+
 fn open_sqlite(path: &Path) -> Result<Connection, CryptoError> {
     let connection =
         Connection::open(path).map_err(|_| CryptoError::PersistentStoreFailed)?;
@@ -850,6 +897,9 @@ impl TrustedSenderRegistry {
         now: i64,
         allow_retired: bool,
     ) -> Result<Vec<u8>, CryptoError> {
+        if !valid_identifier(sender_id) || !valid_identifier(key_id) {
+            return Err(CryptoError::InvalidInput);
+        }
         let (public_key, status, not_before, not_after): (Vec<u8>, i64, i64, i64) = self
             .connection
             .query_row(
@@ -1065,8 +1115,7 @@ mod tests {
             Err(CryptoError::SenderNotTrusted)
         );
 
-        let statement = revocation_statement("alice", "key-1");
-        let signature = sender.sign(&statement).unwrap();
+        let signature = sender.sign_key_revocation("alice", "key-1").unwrap();
         registry
             .revoke_sender_key("alice", "key-1", &signature)
             .unwrap();
@@ -1087,16 +1136,16 @@ mod tests {
             .pin_sender("bob", "key-1", old_sender.public_key_der(), 1, 1000)
             .unwrap();
 
-        let statement = rotation_statement(
-            "bob",
-            "key-1",
-            "key-2",
-            new_sender.public_key_der(),
-            100,
-            2000,
-        )
-        .unwrap();
-        let signature = old_sender.sign(&statement).unwrap();
+        let signature = old_sender
+            .sign_key_rotation(
+                "bob",
+                "key-1",
+                "key-2",
+                new_sender.public_key_der(),
+                100,
+                2000,
+            )
+            .unwrap();
 
         registry
             .rotate_sender_key(
