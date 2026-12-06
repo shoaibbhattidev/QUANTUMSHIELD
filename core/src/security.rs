@@ -11,9 +11,7 @@ use std::time::Duration;
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_768};
-use aws_lc_rs::signature::{
-    KeyPair as SignatureKeyPairTrait, ML_DSA_65_SIGNING, PqdsaKeyPair,
-};
+use aws_lc_rs::signature::{KeyPair as SignatureKeyPairTrait, ML_DSA_65_SIGNING, PqdsaKeyPair};
 use keyring::Entry;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use zeroize::Zeroizing;
