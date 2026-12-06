@@ -8,17 +8,17 @@
 use std::path::Path;
 use std::time::Duration;
 
-use aws_lc_rs::digest::{digest, SHA256};
+use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::kem::{DecapsulationKey, ML_KEM_768};
-use aws_lc_rs::signature::{PqdsaKeyPair, ML_DSA_65_SIGNING};
+use aws_lc_rs::signature::{ML_DSA_65_SIGNING, PqdsaKeyPair};
 use keyring::Entry;
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use zeroize::Zeroizing;
 
 use crate::{
-    build_packet_aad, decapsulate, decrypt, verify_signature, CryptoError, EncryptedMessage,
-    EncryptedPacket, KeyPair, SigningIdentity, MESSAGE_ID_LEN,
+    CryptoError, EncryptedMessage, EncryptedPacket, KeyPair, MESSAGE_ID_LEN, SigningIdentity,
+    build_packet_aad, decapsulate, decrypt, verify_signature,
 };
 
 const KEYRING_SERVICE: &str = "com.quantumshield.keys.v1";
@@ -57,10 +57,10 @@ impl KeyPair {
             .key_bytes()
             .map_err(|_| CryptoError::KeyStorageFailed)?;
 
-        let public_len = u16::try_from(self.public_key.len())
-            .map_err(|_| CryptoError::KeyStorageFailed)?;
-        let private_len = u16::try_from(private_key.as_ref().len())
-            .map_err(|_| CryptoError::KeyStorageFailed)?;
+        let public_len =
+            u16::try_from(self.public_key.len()).map_err(|_| CryptoError::KeyStorageFailed)?;
+        let private_len =
+            u16::try_from(private_key.as_ref().len()).map_err(|_| CryptoError::KeyStorageFailed)?;
 
         let mut record = Zeroizing::new(Vec::with_capacity(
             9 + self.public_key.len() + private_key.as_ref().len(),
@@ -85,9 +85,7 @@ impl KeyPair {
                 .map_err(|_| CryptoError::KeyRestoreFailed)?,
         );
 
-        if record.len() < 9
-            || &record[0..4] != KEM_RECORD_MAGIC
-            || record[4] != KEM_RECORD_VERSION
+        if record.len() < 9 || &record[0..4] != KEM_RECORD_MAGIC || record[4] != KEM_RECORD_VERSION
         {
             return Err(CryptoError::KeyRestoreFailed);
         }
@@ -214,8 +212,7 @@ impl SigningIdentity {
 }
 
 fn open_sqlite(path: &Path) -> Result<Connection, CryptoError> {
-    let connection =
-        Connection::open(path).map_err(|_| CryptoError::PersistentStoreFailed)?;
+    let connection = Connection::open(path).map_err(|_| CryptoError::PersistentStoreFailed)?;
     connection
         .busy_timeout(Duration::from_secs(5))
         .map_err(|_| CryptoError::PersistentStoreFailed)?;
@@ -229,7 +226,7 @@ fn open_sqlite(path: &Path) -> Result<Connection, CryptoError> {
 }
 
 /// Durable replay protection. Message IDs are namespaced by the SHA-256
-/// fingerprint of the trusted sender key. Records are intentionally never
+/// fingerprints of the trusted sender and recipient keys. Records are intentionally never
 /// expired automatically: protocol v1 has no authenticated expiry timestamp.
 pub struct PersistentReplayStore {
     connection: Connection,
@@ -350,18 +347,18 @@ pub fn decrypt_for_recipient_persistent(
         recipient_fingerprint,
         &packet.message_id,
         || {
-        let shared_secret = decapsulate(recipient_keypair, &packet.kem_ciphertext)?;
-        let packet_aad = build_packet_aad(
-            packet.version,
-            &packet.message_id,
-            &packet.kem_ciphertext,
-            associated_data,
-        );
-        let encrypted = EncryptedMessage {
-            salt: packet.salt,
-            nonce: packet.nonce,
-            ciphertext: packet.ciphertext.clone(),
-        };
+            let shared_secret = decapsulate(recipient_keypair, &packet.kem_ciphertext)?;
+            let packet_aad = build_packet_aad(
+                packet.version,
+                &packet.message_id,
+                &packet.kem_ciphertext,
+                associated_data,
+            );
+            let encrypted = EncryptedMessage {
+                salt: packet.salt,
+                nonce: packet.nonce,
+                ciphertext: packet.ciphertext.clone(),
+            };
             decrypt(&shared_secret, &encrypted, &packet_aad)
         },
     )
@@ -381,8 +378,7 @@ pub fn decrypt_for_recipient_from_registry(
     associated_data: &[u8],
     replay_store: &mut PersistentReplayStore,
 ) -> Result<Vec<u8>, CryptoError> {
-    let trusted_key =
-        registry.resolve_key(sender_id, key_id, key_validity_time, allow_retired)?;
+    let trusted_key = registry.resolve_key(sender_id, key_id, key_validity_time, allow_retired)?;
     decrypt_for_recipient_persistent(
         recipient_keypair,
         &trusted_key,
@@ -487,15 +483,21 @@ impl ProtocolV2Packet {
         }
 
         let created_at = i64::from_be_bytes(
-            bytes[5..13].try_into().map_err(|_| CryptoError::InvalidPacketFormat)?,
+            bytes[5..13]
+                .try_into()
+                .map_err(|_| CryptoError::InvalidPacketFormat)?,
         );
         let expires_at = i64::from_be_bytes(
-            bytes[13..21].try_into().map_err(|_| CryptoError::InvalidPacketFormat)?,
+            bytes[13..21]
+                .try_into()
+                .map_err(|_| CryptoError::InvalidPacketFormat)?,
         );
         let sender_len = u16::from_be_bytes([bytes[21], bytes[22]]) as usize;
         let key_id_len = u16::from_be_bytes([bytes[23], bytes[24]]) as usize;
         let packet_len_u64 = u64::from_be_bytes(
-            bytes[25..33].try_into().map_err(|_| CryptoError::InvalidPacketFormat)?,
+            bytes[25..33]
+                .try_into()
+                .map_err(|_| CryptoError::InvalidPacketFormat)?,
         );
         let packet_len =
             usize::try_from(packet_len_u64).map_err(|_| CryptoError::PacketTooLarge)?;
@@ -1058,14 +1060,7 @@ mod tests {
 
         let mut replay_store = PersistentReplayStore::in_memory().unwrap();
         assert_eq!(
-            decrypt_for_recipient_v2(
-                &receiver,
-                &registry,
-                &envelope,
-                120,
-                b"",
-                &mut replay_store,
-            ),
+            decrypt_for_recipient_v2(&receiver, &registry, &envelope, 120, b"", &mut replay_store,),
             Err(CryptoError::SignatureVerificationFailed)
         );
     }
@@ -1093,8 +1088,14 @@ mod tests {
         let mut store = PersistentReplayStore::in_memory().unwrap();
         let message_id = [3u8; MESSAGE_ID_LEN];
 
-        assert_eq!(store.process_once(&[1u8; 32], &[8u8; 32], &message_id, || Ok(1)), Ok(1));
-        assert_eq!(store.process_once(&[2u8; 32], &[8u8; 32], &message_id, || Ok(2)), Ok(2));
+        assert_eq!(
+            store.process_once(&[1u8; 32], &[8u8; 32], &message_id, || Ok(1)),
+            Ok(1)
+        );
+        assert_eq!(
+            store.process_once(&[2u8; 32], &[8u8; 32], &message_id, || Ok(2)),
+            Ok(2)
+        );
     }
 
     #[test]
