@@ -783,7 +783,7 @@ impl TrustedSenderRegistry {
         let old_public_key: Vec<u8> = transaction
             .query_row(
                 "SELECT public_key_der FROM sender_keys
-                 WHERE rotation.sender_id = ?1 AND key_id = ?2 AND status = 0",
+                 WHERE sender_id = ?1 AND key_id = ?2 AND status = 0",
                 params![rotation.sender_id, rotation.old_key_id],
                 |row| row.get(0),
             )
@@ -807,7 +807,7 @@ impl TrustedSenderRegistry {
         transaction
             .execute(
                 "UPDATE sender_keys SET status = 1
-                 WHERE rotation.sender_id = ?1 AND key_id = ?2 AND status = 0",
+                 WHERE sender_id = ?1 AND key_id = ?2 AND status = 0",
                 params![rotation.sender_id, rotation.old_key_id],
             )
             .map_err(|_| CryptoError::PersistentStoreFailed)?;
@@ -815,7 +815,7 @@ impl TrustedSenderRegistry {
         transaction
             .execute(
                 "INSERT INTO sender_keys
-                 (rotation.sender_id, key_id, public_key_der, fingerprint, status, rotation.not_before, rotation.not_after)
+                 (sender_id, key_id, public_key_der, fingerprint, status, not_before, not_after)
                  VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)",
                 params![
                     rotation.sender_id,
@@ -1048,12 +1048,14 @@ mod tests {
         let envelope = encrypt_for_recipient_v2(
             &receiver.public_key,
             &sender,
-            "alice",
-            "signing-1",
+            V2EnvelopeMetadata {
+                sender_id: "alice",
+                sender_key_id: "signing-1",
+                created_at: 110,
+                expires_at: 150,
+            },
             b"v2 authenticated envelope",
             b"metadata",
-            110,
-            150,
         )
         .unwrap();
 
@@ -1099,12 +1101,14 @@ mod tests {
         let envelope = encrypt_for_recipient_v2(
             &receiver.public_key,
             &sender,
-            "alice",
-            "signing-1",
+            V2EnvelopeMetadata {
+                sender_id: "alice",
+                sender_key_id: "signing-1",
+                created_at: 110,
+                expires_at: 150,
+            },
             b"must not decrypt",
             b"",
-            110,
-            150,
         )
         .unwrap();
 
@@ -1322,12 +1326,14 @@ mod tests {
 
         assert_eq!(
             registry.rotate_sender_key(
-                "carol",
-                "key-1",
-                "key-2",
-                replacement.public_key_der(),
-                100,
-                2000,
+                &SenderKeyRotation {
+                    sender_id: "carol",
+                    old_key_id: "key-1",
+                    new_key_id: "key-2",
+                    new_public_key_der: replacement.public_key_der(),
+                    not_before: 100,
+                    not_after: 2000,
+                },
                 &forged,
             ),
             Err(CryptoError::KeyLifecycleFailed)
@@ -1365,12 +1371,14 @@ mod tests {
 
         registry
             .rotate_sender_key(
-                "bob",
-                "key-1",
-                "key-2",
-                new_sender.public_key_der(),
-                100,
-                2000,
+                &SenderKeyRotation {
+                    sender_id: "bob",
+                    old_key_id: "key-1",
+                    new_key_id: "key-2",
+                    new_public_key_der: new_sender.public_key_der(),
+                    not_before: 100,
+                    not_after: 2000,
+                },
                 &signature,
             )
             .unwrap();
