@@ -80,7 +80,7 @@ The Rust CI currently checks formatting, build, and unit tests. It does not run 
 
 Required implementation:
 - Add `cargo audit` against the RustSec advisory database.
-- Add `cargo deny` policy for advisories, duplicate crates, licenses, and sources.
+- Add `cargo deny` policy for advisories, duplicate crates, and dependency sources. License enforcement is intentionally deferred because the repository has not declared its own project license; the owner must choose that before the project can assert a license policy.
 - Run checks on pull requests and on a schedule.
 - Treat findings as review items; do not automatically upgrade cryptographic dependencies without compatibility and regression testing.
 
@@ -96,7 +96,7 @@ Required exit evidence:
 
 ## Implementation status and remaining assurance gates
 
-The branch now contains OS-keyring save/restore APIs, a persistent SQLite trust registry, signed key rotation/revocation helpers, a protocol v2 envelope with sender/key IDs and expiry, durable atomic replay protection, a parser fuzz target, and dependency audit workflows. These changes are not considered verified until the branch CI completes successfully and a reviewer checks the resulting diff. The trust database is not rollback-resistant by itself; production deployments need an independently protected trust-state checkpoint. OS keyring APIs require runtime testing on Linux Secret Service, Windows Credential Manager, and macOS Keychain.
+The branch now contains OS-keyring save/restore APIs, a persistent SQLite trust registry, signed key rotation/revocation helpers, a protocol v2 envelope with sender/key IDs and expiry, durable atomic replay protection, a parser fuzz target, and dependency audit workflows. Cargo audit and cargo-deny advisory/source checks are wired into CI; license enforcement is not enabled until the repository owner selects a project license. These changes are not considered verified until the branch CI completes successfully and a reviewer checks the resulting diff. The trust database is not rollback-resistant by itself; production deployments need an independently protected trust-state checkpoint. OS keyring APIs require runtime testing on Linux Secret Service, Windows Credential Manager, and macOS Keychain.
 
 ## Protocol and implementation order
 
