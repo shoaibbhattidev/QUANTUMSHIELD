@@ -1,6 +1,8 @@
 name: Parser Fuzz Smoke Test
 
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
   schedule:
     - cron: "41 5 * * 1"
@@ -10,18 +12,18 @@ permissions:
 
 jobs:
   parser-fuzz:
-    name: Encrypted packet parser fuzz smoke
+    name: Encrypted packet parser fuzz
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust nightly
+        uses: dtolnay/rust-toolchain@nightly
 
       - name: Install cargo-fuzz
         uses: taiki-e/install-action@cargo-fuzz
 
       - name: Run bounded parser fuzz session
         working-directory: core
-        run: cargo fuzz run parse_packet -- -max_total_time=60 -timeout=5
+        run: cargo +nightly fuzz run parse_packet -- -max_total_time=60 -timeout=5
