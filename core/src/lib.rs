@@ -15,6 +15,8 @@ use aws_lc_rs::signature::{
 
 pub const PROTOCOL_VERSION: u8 = 1;
 
+pub mod security;
+
 const PACKET_MAGIC: &[u8; 4] = b"QSHD";
 
 const HKDF_SALT_LEN: usize = 32;
@@ -72,6 +74,11 @@ pub enum CryptoError {
 
     InvalidReplayCacheCapacity,
     ReplayDetected,
+    KeyStorageFailed,
+    KeyRestoreFailed,
+    PersistentStoreFailed,
+    SenderNotTrusted,
+    KeyLifecycleFailed,
 }
 
 // =============================================================================
