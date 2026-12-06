@@ -388,7 +388,6 @@ pub fn decrypt_for_recipient_from_registry(
     )
 }
 
-
 const V2_PACKET_MAGIC: &[u8; 4] = b"QSV2";
 const V2_SIGNATURE_DOMAIN: &[u8] = b"QUANTUMSHIELD-SIGNATURE-v2";
 const V2_HEADER_LEN: usize = 35;
