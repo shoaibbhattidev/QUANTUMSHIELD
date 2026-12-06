@@ -1279,6 +1279,83 @@ mod tests {
     }
 
     #[test]
+    fn trusted_sender_registry_survives_database_reopen() {
+        let sender = SigningIdentity::generate().unwrap();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "quantumshield-trust-{}-{unique}.sqlite",
+            std::process::id()
+        ));
+
+        {
+            let mut registry = TrustedSenderRegistry::open(&path).unwrap();
+            registry
+                .pin_sender("persisted-sender", "key-1", sender.public_key_der(), 10, 100)
+                .unwrap();
+        }
+
+        {
+            let registry = TrustedSenderRegistry::open(&path).unwrap();
+            assert_eq!(
+                registry
+                    .resolve_key("persisted-sender", "key-1", 50, false)
+                    .unwrap(),
+                sender.public_key_der()
+            );
+        }
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(path.with_extension("sqlite-shm"));
+    }
+
+    #[test]
+    fn invalid_rotation_signature_does_not_change_trust_state() {
+        let original = SigningIdentity::generate().unwrap();
+        let attacker = SigningIdentity::generate().unwrap();
+        let replacement = SigningIdentity::generate().unwrap();
+        let mut registry = TrustedSenderRegistry::in_memory().unwrap();
+        registry
+            .pin_sender("carol", "key-1", original.public_key_der(), 1, 1000)
+            .unwrap();
+
+        let forged = attacker
+            .sign_key_rotation(
+                "carol",
+                "key-1",
+                "key-2",
+                replacement.public_key_der(),
+                100,
+                2000,
+            )
+            .unwrap();
+
+        assert_eq!(
+            registry.rotate_sender_key(
+                "carol",
+                "key-1",
+                "key-2",
+                replacement.public_key_der(),
+                100,
+                2000,
+                &forged,
+            ),
+            Err(CryptoError::KeyLifecycleFailed)
+        );
+        assert_eq!(
+            registry.resolve_key("carol", "key-1", 50, false).unwrap(),
+            original.public_key_der()
+        );
+        assert_eq!(
+            registry.resolve_key("carol", "key-2", 150, false),
+            Err(CryptoError::SenderNotTrusted)
+        );
+    }
+
+    #[test]
     fn trusted_sender_rotation_requires_old_key_signature() {
         let old_sender = SigningIdentity::generate().unwrap();
         let new_sender = SigningIdentity::generate().unwrap();
