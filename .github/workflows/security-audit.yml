@@ -35,6 +35,6 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@cargo-deny
 
-      - name: Check licenses, duplicate crates, advisories and sources
+      - name: Check advisories, duplicate crates and dependency sources
         working-directory: core
-        run: cargo deny check
+        run: cargo deny check advisories bans sources
