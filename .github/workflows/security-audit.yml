@@ -23,15 +23,6 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Generate dependency lockfile
-        run: cargo generate-lockfile --manifest-path core/Cargo.toml
-
-      - name: Emit generated lockfile for repository update
-        run: |
-          echo "QUANTUMSHIELD_LOCKFILE_BEGIN"
-          cat core/Cargo.lock
-          echo "QUANTUMSHIELD_LOCKFILE_END"
-
       - name: Install cargo-audit
         uses: taiki-e/install-action@cargo-audit
 
