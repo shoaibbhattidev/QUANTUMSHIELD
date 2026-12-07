@@ -6,7 +6,8 @@
 //! no plaintext-file fallback.
 
 use std::path::Path;
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::encoding::AsDer;
@@ -231,17 +232,49 @@ impl SigningIdentity {
     }
 }
 
+fn is_sqlite_busy(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(code, _)
+            if matches!(
+                code.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            )
+    )
+}
+
+/// Retry only transient SQLite lock contention during database initialization.
+/// This is important when multiple processes/connections first open the same
+/// database concurrently (notably while switching a new database to WAL mode).
+fn execute_batch_with_busy_retry(
+    connection: &Connection,
+    sql: &str,
+) -> rusqlite::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+
+    loop {
+        match connection.execute_batch(sql) {
+            Ok(()) => return Ok(()),
+            Err(error) if is_sqlite_busy(&error) && Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 fn open_sqlite(path: &Path) -> Result<Connection, CryptoError> {
     let connection = Connection::open(path).map_err(|_| CryptoError::PersistentStoreFailed)?;
     connection
         .busy_timeout(Duration::from_secs(5))
         .map_err(|_| CryptoError::PersistentStoreFailed)?;
-    connection
-        .execute_batch(
-            "PRAGMA journal_mode=WAL;
-             PRAGMA synchronous=FULL;",
-        )
+
+    execute_batch_with_busy_retry(&connection, "PRAGMA journal_mode=WAL;")
         .map_err(|_| CryptoError::PersistentStoreFailed)?;
+    connection
+        .execute_batch("PRAGMA synchronous=FULL;")
+        .map_err(|_| CryptoError::PersistentStoreFailed)?;
+
     Ok(connection)
 }
 
@@ -265,17 +298,17 @@ impl PersistentReplayStore {
     }
 
     fn initialize(connection: Connection) -> Result<Self, CryptoError> {
-        connection
-            .execute_batch(
-                "CREATE TABLE IF NOT EXISTS replay_records (
-                    sender_fingerprint BLOB NOT NULL,
-                    recipient_fingerprint BLOB NOT NULL,
-                    message_id BLOB NOT NULL,
-                    accepted_at INTEGER NOT NULL DEFAULT (unixepoch()),
-                    PRIMARY KEY (sender_fingerprint, recipient_fingerprint, message_id)
-                 ) WITHOUT ROWID;",
-            )
-            .map_err(|_| CryptoError::PersistentStoreFailed)?;
+        execute_batch_with_busy_retry(
+            &connection,
+            "CREATE TABLE IF NOT EXISTS replay_records (
+                sender_fingerprint BLOB NOT NULL,
+                recipient_fingerprint BLOB NOT NULL,
+                message_id BLOB NOT NULL,
+                accepted_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                PRIMARY KEY (sender_fingerprint, recipient_fingerprint, message_id)
+             ) WITHOUT ROWID;",
+        )
+        .map_err(|_| CryptoError::PersistentStoreFailed)?;
         Ok(Self { connection })
     }
 
