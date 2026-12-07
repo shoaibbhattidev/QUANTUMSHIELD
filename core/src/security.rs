@@ -246,10 +246,7 @@ fn is_sqlite_busy(error: &rusqlite::Error) -> bool {
 /// Retry only transient SQLite lock contention during database initialization.
 /// This is important when multiple processes/connections first open the same
 /// database concurrently (notably while switching a new database to WAL mode).
-fn execute_batch_with_busy_retry(
-    connection: &Connection,
-    sql: &str,
-) -> rusqlite::Result<()> {
+fn execute_batch_with_busy_retry(connection: &Connection, sql: &str) -> rusqlite::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(10);
 
     loop {
