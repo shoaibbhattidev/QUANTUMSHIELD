@@ -8,7 +8,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use quantumshield_core::{generate_keypair, SigningIdentity};
+use quantumshield_core::{SigningIdentity, generate_keypair};
 
 #[test]
 #[ignore = "requires an unlocked native OS credential store"]
@@ -37,10 +37,7 @@ fn native_os_keyring_roundtrip_for_kem_and_signing_keys() {
         .expect("store ML-DSA identity in native keyring");
     let restored_signing = SigningIdentity::load_from_os_keyring(&signing_id)
         .expect("restore ML-DSA identity from native keyring");
-    assert_eq!(
-        signing.public_key_der(),
-        restored_signing.public_key_der()
-    );
+    assert_eq!(signing.public_key_der(), restored_signing.public_key_der());
     SigningIdentity::delete_from_os_keyring(&signing_id)
         .expect("delete ML-DSA identity from native keyring");
 }
