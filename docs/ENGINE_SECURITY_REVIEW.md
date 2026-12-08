@@ -20,7 +20,7 @@ This review covers the Rust cryptographic core and its supporting security contr
 - Domain-separated v1 packet signatures
 - Protocol v2 signed envelope binding sender ID, sender key ID, creation time, expiry, and the complete inner packet
 - Signature verification and sender-key trust validation in the authenticated message path
-- Native OS credential-store save/restore/delete APIs for ML-KEM-768 and ML-DSA-65 private keys
+- Native OS credential-store save/restore/delete APIs for ML-KEM-768 and ML-DSA-65 private keys, now also exposed through the Python binding
 - SQLite-backed trusted sender pinning, signed key rotation, and revocation
 - SQLite durable replay protection scoped to sender and recipient public-key fingerprints
 - Zeroization of the temporary in-place AEAD decryption buffer
@@ -49,8 +49,8 @@ ML-KEM records are versioned and include public and private material. Restore va
 **Runtime evidence and remaining work:**
 
 - A manual native keyring round-trip test for both ML-KEM and ML-DSA keys has passed on the developer's Linux desktop with its Secret Service unlocked.
-- The manual integration test is ignored by default because CI runners may not have an unlocked desktop credential store.
-- Windows Credential Manager and macOS Keychain manual runtime round-trip tests remain pending.
+- The manual Rust and Python SDK integration tests are ignored/skipped by default because CI runners may not have an unlocked desktop credential store.
+- Windows Credential Manager and macOS Keychain manual runtime round-trip tests remain pending. The Python SDK also includes an opt-in manual test for use on an unlocked desktop.
 - Cross-platform CI runs the Rust core tests on Linux, Windows, and macOS; it does not prove that an interactive, unlocked native credential store works on each platform.
 
 OS keyrings do not protect secrets from a compromised process, memory disclosure, malware running as the unlocked user, or a compromised operating-system account.
@@ -112,7 +112,7 @@ The committed lockfile and automated dependency checks are useful controls, but 
 
 The Python SDK remains an early preview, but the proposed PR #7 exposes the Rust protocol-v2 envelope API, persistent SQLite replay store, persistent trusted-sender registry, initial sender pinning, signed key rotation/revocation, emergency out-of-band revocation, and key resolution. The legacy v1 in-memory ReplayCache remains for compatibility.
 
-PR #7 adds Python tests for v1 compatibility, v2 encrypt/decrypt, replay rejection after reopening the replay database, expiry rejection, and signed key rotation. CI has built the extension and passed these five tests on the current PR revision. This does not establish feature parity for every Rust API, rollback resistance for local SQLite files, or production suitability. The SDK remains unaudited and must not be described as production-ready.
+PR #7 adds Python tests for v1 compatibility, v2 encrypt/decrypt, replay rejection after reopening the replay database, persisted sender trust, expiry rejection, and signed key rotation. It also exposes OS keyring save/restore/delete operations for both key types and adds an opt-in manual keyring test. CI has built the extension and passed the five automated SDK tests on an earlier PR revision; the current revision's complete checks are still running. This does not establish feature parity for every Rust API, rollback resistance for local SQLite files, or production suitability. The SDK remains unaudited and must not be described as production-ready.
 
 ### 10. External cryptographic audit
 
