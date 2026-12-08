@@ -99,8 +99,7 @@ struct PyPersistentReplayStore {
 impl PyPersistentReplayStore {
     #[staticmethod]
     fn open(path: &str) -> PyResult<Self> {
-        let inner = core::security::PersistentReplayStore::open(path)
-            .map_err(map_crypto_error)?;
+        let inner = core::security::PersistentReplayStore::open(path).map_err(map_crypto_error)?;
         Ok(Self { inner })
     }
 }
@@ -116,8 +115,7 @@ struct PyTrustedSenderRegistry {
 impl PyTrustedSenderRegistry {
     #[staticmethod]
     fn open(path: &str) -> PyResult<Self> {
-        let inner = core::security::TrustedSenderRegistry::open(path)
-            .map_err(map_crypto_error)?;
+        let inner = core::security::TrustedSenderRegistry::open(path).map_err(map_crypto_error)?;
         Ok(Self { inner })
     }
 
@@ -170,11 +168,7 @@ impl PyTrustedSenderRegistry {
 
     /// Call only after authenticating an administrator through a separate
     /// trusted control plane. This method does not authenticate the caller.
-    fn revoke_sender_key_out_of_band(
-        &mut self,
-        sender_id: &str,
-        key_id: &str,
-    ) -> PyResult<()> {
+    fn revoke_sender_key_out_of_band(&mut self, sender_id: &str, key_id: &str) -> PyResult<()> {
         self.inner
             .revoke_sender_key_out_of_band(sender_id, key_id)
             .map_err(map_crypto_error)
