@@ -24,6 +24,23 @@ impl PyKeyPair {
     fn public_key(&self) -> Vec<u8> {
         self.inner.public_key.clone()
     }
+
+    fn store_in_os_keyring(&self, identity_id: &str) -> PyResult<()> {
+        self.inner
+            .store_in_os_keyring(identity_id)
+            .map_err(map_crypto_error)
+    }
+
+    #[staticmethod]
+    fn load_from_os_keyring(identity_id: &str) -> PyResult<Self> {
+        let inner = core::KeyPair::load_from_os_keyring(identity_id).map_err(map_crypto_error)?;
+        Ok(Self { inner })
+    }
+
+    #[staticmethod]
+    fn delete_from_os_keyring(identity_id: &str) -> PyResult<()> {
+        core::KeyPair::delete_from_os_keyring(identity_id).map_err(map_crypto_error)
+    }
 }
 
 #[pyclass(name = "SigningIdentity")]
@@ -42,6 +59,24 @@ impl PySigningIdentity {
     #[getter]
     fn public_key_der(&self) -> Vec<u8> {
         self.inner.public_key_der().to_vec()
+    }
+
+    fn store_in_os_keyring(&self, identity_id: &str) -> PyResult<()> {
+        self.inner
+            .store_in_os_keyring(identity_id)
+            .map_err(map_crypto_error)
+    }
+
+    #[staticmethod]
+    fn load_from_os_keyring(identity_id: &str) -> PyResult<Self> {
+        let inner = core::SigningIdentity::load_from_os_keyring(identity_id)
+            .map_err(map_crypto_error)?;
+        Ok(Self { inner })
+    }
+
+    #[staticmethod]
+    fn delete_from_os_keyring(identity_id: &str) -> PyResult<()> {
+        core::SigningIdentity::delete_from_os_keyring(identity_id).map_err(map_crypto_error)
     }
 
     /// Create a signature authorizing a sender-key rotation.
