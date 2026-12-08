@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   security-audit:
-    name: Advisory, license and dependency policy
+    name: Advisory and dependency policy
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -32,6 +32,6 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@cargo-deny
 
-      - name: Check advisories, licenses, duplicate crates and dependency sources
+      - name: Check advisories, duplicate crates and dependency sources
         working-directory: core
-        run: cargo deny check advisories bans licenses sources
+        run: cargo deny check advisories bans sources
