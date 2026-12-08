@@ -8,6 +8,7 @@ use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use aws_lc_rs::signature::{
     KeyPair as SignatureKeyPairTrait, ML_DSA_65, ML_DSA_65_SIGNING, PqdsaKeyPair, UnparsedPublicKey,
 };
+use zeroize::Zeroizing;
 
 // =============================================================================
 // QUANTUMSHIELD protocol v1 constants
@@ -496,12 +497,16 @@ fn decrypt(
     let key = derive_aes_key(shared_secret, &message.salt)?;
     let nonce = Nonce::assume_unique_for_key(message.nonce);
 
-    let mut ciphertext = message.ciphertext.clone();
+    // The AEAD implementation decrypts in place, so this buffer contains
+    // plaintext after successful authentication. Zeroize it on every exit path.
+    let mut ciphertext = Zeroizing::new(message.ciphertext.clone());
 
     let plaintext = key
         .open_in_place(nonce, Aad::from(associated_data), &mut ciphertext)
         .map_err(|_| CryptoError::DecryptionFailed)?;
 
+    // Return an owned plaintext copy to the caller; the temporary in-place
+    // buffer is zeroized when the Zeroizing wrapper is dropped.
     Ok(plaintext.to_vec())
 }
 
