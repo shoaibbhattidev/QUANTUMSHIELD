@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   security-audit:
-    name: Advisory, license and dependency policy
+    name: Advisory and dependency policy
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

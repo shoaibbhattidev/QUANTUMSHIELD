@@ -2,9 +2,9 @@ name: Python SDK CI
 
 on:
   push:
-    branches: [feat/python-sdk]
+    branches: [main, feat/python-sdk]
   pull_request:
-    branches: [main, security/domain-separated-signatures]
+    branches: [main]
 
 permissions:
   contents: read
