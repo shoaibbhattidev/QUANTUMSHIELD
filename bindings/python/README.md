@@ -21,11 +21,13 @@ New integrations should use protocol v2 with a persistent trusted-sender registr
 
 ```python
 import time
+from pathlib import Path
 from quantumshield import QuantumShield
 
 receiver = QuantumShield.generate_keypair()
 sender = QuantumShield.generate_signing_identity()
 now = int(time.time())
+Path("./state").mkdir(parents=True, exist_ok=True)
 
 # The initial pin is a trust bootstrap operation. Authenticate the sender ID,
 # key ID and public-key binding out of band before pinning.
