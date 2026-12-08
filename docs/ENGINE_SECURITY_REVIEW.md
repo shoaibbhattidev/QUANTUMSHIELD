@@ -1,6 +1,6 @@
 # QUANTUMSHIELD Rust Engine Security Review
 
-Review baseline: `main` after PR #3 (Rust engine hardening, protocol v2, trust lifecycle, and persistent replay protection) and PR #4 (temporary plaintext-buffer zeroization).
+Review baseline: Rust engine after PRs #3 and #4, plus the Python protocol-v2/persistent-store binding changes proposed in PR #7. The Python binding changes remain subject to CI and review.
 
 Last updated: 2026-12-08.
 
@@ -89,7 +89,7 @@ This change does not guarantee complete process-memory sanitization. Other copie
 
 ### 7. Parser robustness and fuzzing
 
-Coverage-guided fuzz targets exist for the v1 packet parser and v2 envelope parser. The GitHub Actions fuzz workflow runs bounded smoke sessions for both targets, each limited to 30 seconds with a maximum input length of 1 MiB. Malformed-input unit tests provide additional coverage.
+Coverage-guided fuzz targets exist for the v1 packet parser and v2 envelope parser. The GitHub Actions fuzz workflow runs bounded smoke sessions for both targets, each limited to 120 seconds on pull requests/manual runs and 600 seconds on the weekly schedule, with a maximum input length of 1 MiB. Malformed-input unit tests provide additional coverage. These are still bounded campaigns, not continuous fuzzing.
 
 These short CI runs are not a sustained fuzzing campaign, do not establish parser correctness, and are not a substitute for a maintained corpus and longer-running fuzz infrastructure.
 
@@ -110,9 +110,9 @@ The committed lockfile and automated dependency checks are useful controls, but 
 
 ### 9. Python SDK scope
 
-The Python SDK is an early preview, not a feature-equivalent interface to the complete Rust security engine. Its documented replay cache is in-memory and process-local. It does not provide the persistent cross-process/restart replay protection exposed by the Rust v2 workflow.
+The Python SDK remains an early preview, but the proposed PR #7 exposes the Rust protocol-v2 envelope API, persistent SQLite replay store, persistent trusted-sender registry, initial sender pinning, signed key rotation/revocation, emergency out-of-band revocation, and key resolution. The legacy v1 in-memory ReplayCache remains for compatibility.
 
-The Python SDK must not be described as inheriting all Rust v2 trust, key lifecycle, and persistent replay guarantees unless those features are explicitly exposed, tested, and documented in the SDK.
+PR #7 adds Python tests for v1 compatibility, v2 encrypt/decrypt, replay rejection after reopening the replay database, expiry rejection, and signed key rotation. CI has built the extension and passed these five tests on the current PR revision. This does not establish feature parity for every Rust API, rollback resistance for local SQLite files, or production suitability. The SDK remains unaudited and must not be described as production-ready.
 
 ### 10. External cryptographic audit
 
@@ -145,7 +145,7 @@ CI success is evidence that the configured checks passed for those revisions. It
 2. Design a rollback/tamper-resistance strategy for trust and replay state if the deployment threat model requires it.
 3. Run sustained fuzzing with a maintained regression corpus.
 4. Decide and declare the repository's project license; then decide whether to enable cargo-deny license enforcement.
-5. Define the intended Python SDK security scope and implement/document any required v2 parity.
+5. Complete review and merge of the Python protocol-v2/persistent trust and replay binding; test it on supported Python versions and operating systems.
 6. Obtain an independent cryptographic audit and verify remediation of findings.
 7. Reassess production suitability only after the threat model and required assurance evidence are satisfied.
 
@@ -155,5 +155,5 @@ CI success is evidence that the configured checks passed for those revisions. It
 - Do not claim production readiness or FIPS validation of the complete application.
 - Do not imply that OS keyrings protect against a compromised host or unlocked session.
 - Do not imply that local SQLite state is rollback-resistant.
-- Do not imply that the Python SDK provides the Rust engine's persistent v2 replay guarantees.
+- Do not imply that local SQLite databases are rollback-resistant or that the Python SDK has undergone an independent audit.
 - Keep higher-level application/platform expansion aligned with the assurance state of the Rust core.
