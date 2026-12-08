@@ -15,18 +15,24 @@ class NativeKeyringManualTests(unittest.TestCase):
         signing_id = f"{identity_id}-sign"
         kem = QuantumShield.generate_keypair()
         signing = QuantumShield.generate_signing_identity()
+        kem_stored = False
+        signing_stored = False
 
         try:
             kem.store_in_os_keyring(identity_id)
+            kem_stored = True
             restored_kem = type(kem).load_from_os_keyring(identity_id)
             self.assertEqual(kem.public_key, restored_kem.public_key)
 
             signing.store_in_os_keyring(signing_id)
+            signing_stored = True
             restored_signing = type(signing).load_from_os_keyring(signing_id)
             self.assertEqual(signing.public_key_der, restored_signing.public_key_der)
         finally:
-            type(kem).delete_from_os_keyring(identity_id)
-            type(signing).delete_from_os_keyring(signing_id)
+            if kem_stored:
+                type(kem).delete_from_os_keyring(identity_id)
+            if signing_stored:
+                type(signing).delete_from_os_keyring(signing_id)
 
 
 if __name__ == "__main__":
