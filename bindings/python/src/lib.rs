@@ -17,7 +17,7 @@ impl PyKeyPair {
     #[staticmethod]
     fn generate() -> PyResult<Self> {
         let inner = core::generate_keypair().map_err(map_crypto_error)?;
-        Ok(Self { inner: Mutex::new(inner) })
+        Ok(Self { inner })
     }
 
     #[getter]
@@ -101,7 +101,7 @@ impl PyPersistentReplayStore {
     #[staticmethod]
     fn open(path: &str) -> PyResult<Self> {
         let inner = core::security::PersistentReplayStore::open(path).map_err(map_crypto_error)?;
-        Ok(Self { inner })
+        Ok(Self { inner: Mutex::new(inner) })
     }
 }
 
@@ -117,7 +117,7 @@ impl PyTrustedSenderRegistry {
     #[staticmethod]
     fn open(path: &str) -> PyResult<Self> {
         let inner = core::security::TrustedSenderRegistry::open(path).map_err(map_crypto_error)?;
-        Ok(Self { inner })
+        Ok(Self { inner: Mutex::new(inner) })
     }
 
     fn pin_sender(
