@@ -101,7 +101,9 @@ impl PyPersistentReplayStore {
     #[staticmethod]
     fn open(path: &str) -> PyResult<Self> {
         let inner = core::security::PersistentReplayStore::open(path).map_err(map_crypto_error)?;
-        Ok(Self { inner: Mutex::new(inner) })
+        Ok(Self {
+            inner: Mutex::new(inner),
+        })
     }
 }
 
