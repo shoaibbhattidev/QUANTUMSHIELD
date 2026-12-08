@@ -65,6 +65,9 @@ class QuantumShieldSdkTests(unittest.TestCase):
                 b"conversation:42",
             )
 
+            # The receiver trust pin must survive closing and reopening its DB.
+            del registry
+            registry = QuantumShield.open_trusted_sender_registry(trust_path)
             replay_store = QuantumShield.open_persistent_replay_store(replay_path)
             plaintext = QuantumShield.decrypt_for_recipient_v2(
                 receiver, registry, envelope, now, replay_store, b"conversation:42"
