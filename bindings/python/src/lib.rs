@@ -1,6 +1,7 @@
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use quantumshield_core as core;
+use std::sync::Mutex;
 
 fn map_crypto_error(error: core::CryptoError) -> PyErr {
     PyRuntimeError::new_err(format!("QUANTUMSHIELD operation failed: {error:?}"))
@@ -16,7 +17,7 @@ impl PyKeyPair {
     #[staticmethod]
     fn generate() -> PyResult<Self> {
         let inner = core::generate_keypair().map_err(map_crypto_error)?;
-        Ok(Self { inner })
+        Ok(Self { inner: Mutex::new(inner) })
     }
 
     #[getter]
@@ -92,7 +93,7 @@ impl PyReplayCache {
 /// and protect it with OS-level access controls and backups.
 #[pyclass(name = "PersistentReplayStore")]
 struct PyPersistentReplayStore {
-    inner: core::security::PersistentReplayStore,
+    inner: Mutex<core::security::PersistentReplayStore>,
 }
 
 #[pymethods]
@@ -108,7 +109,7 @@ impl PyPersistentReplayStore {
 /// out-of-band; never trust a key merely because it arrived in an envelope.
 #[pyclass(name = "TrustedSenderRegistry")]
 struct PyTrustedSenderRegistry {
-    inner: core::security::TrustedSenderRegistry,
+    inner: Mutex<core::security::TrustedSenderRegistry>,
 }
 
 #[pymethods]
@@ -128,6 +129,8 @@ impl PyTrustedSenderRegistry {
         not_after: i64,
     ) -> PyResult<()> {
         self.inner
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("QUANTUMSHIELD registry lock poisoned"))?
             .pin_sender(sender_id, key_id, public_key_der, not_before, not_after)
             .map_err(map_crypto_error)
     }
@@ -151,6 +154,8 @@ impl PyTrustedSenderRegistry {
             not_after,
         };
         self.inner
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("QUANTUMSHIELD registry lock poisoned"))?
             .rotate_sender_key(&rotation, old_key_signature)
             .map_err(map_crypto_error)
     }
@@ -162,6 +167,8 @@ impl PyTrustedSenderRegistry {
         revocation_signature: &[u8],
     ) -> PyResult<()> {
         self.inner
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("QUANTUMSHIELD registry lock poisoned"))?
             .revoke_sender_key(sender_id, key_id, revocation_signature)
             .map_err(map_crypto_error)
     }
@@ -170,6 +177,8 @@ impl PyTrustedSenderRegistry {
     /// trusted control plane. This method does not authenticate the caller.
     fn revoke_sender_key_out_of_band(&mut self, sender_id: &str, key_id: &str) -> PyResult<()> {
         self.inner
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("QUANTUMSHIELD registry lock poisoned"))?
             .revoke_sender_key_out_of_band(sender_id, key_id)
             .map_err(map_crypto_error)
     }
@@ -182,6 +191,8 @@ impl PyTrustedSenderRegistry {
         allow_retired: bool,
     ) -> PyResult<Vec<u8>> {
         self.inner
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("QUANTUMSHIELD registry lock poisoned"))?
             .resolve_key(sender_id, key_id, now, allow_retired)
             .map_err(map_crypto_error)
     }
@@ -269,14 +280,22 @@ fn decrypt_for_recipient_v2(
 ) -> PyResult<Vec<u8>> {
     let envelope =
         core::security::ProtocolV2Packet::from_bytes(envelope_bytes).map_err(map_crypto_error)?;
+    let registry = registry
+        .inner
+        .lock()
+        .map_err(|_| PyRuntimeError::new_err("QUANTUMSHIELD registry lock poisoned"))?;
+    let mut replay_store = replay_store
+        .inner
+        .lock()
+        .map_err(|_| PyRuntimeError::new_err("QUANTUMSHIELD replay-store lock poisoned"))?;
 
     core::security::decrypt_for_recipient_v2(
         &recipient_keypair.inner,
-        &registry.inner,
+        &registry,
         &envelope,
         now,
         associated_data,
-        &mut replay_store.inner,
+        &mut replay_store,
     )
     .map_err(map_crypto_error)
 }
