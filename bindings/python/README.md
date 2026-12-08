@@ -57,6 +57,23 @@ assert plaintext == b"private message"
 
 The recipient must supply the current Unix time in seconds. Keep both database files on durable local storage, restrict filesystem permissions, and back them up carefully. The local SQLite databases are **not rollback-resistant**: restoring an older database can restore older trust/replay state. This SDK does not claim to prevent that attack.
 
+## Native OS keyring
+
+The SDK exposes the Rust key-storage operations without exporting private key bytes:
+
+- `KeyPair.store_in_os_keyring(identity_id)`, `KeyPair.load_from_os_keyring(identity_id)`, and `KeyPair.delete_from_os_keyring(identity_id)`.
+- `SigningIdentity.store_in_os_keyring(identity_id)`, `SigningIdentity.load_from_os_keyring(identity_id)`, and `SigningIdentity.delete_from_os_keyring(identity_id)`.
+
+These operations use the platform credential store (Linux Secret Service, Windows Credential Manager, or macOS Keychain). They fail if the native store is unavailable; there is no plaintext-file fallback. The keyring does not protect a compromised process or an already-unlocked user session.
+
+An opt-in manual SDK integration test is provided for an unlocked desktop credential store. After installing the SDK, run:
+
+```bash
+QUANTUMSHIELD_RUN_KEYRING_TESTS=1 python -m unittest discover -s tests -p 'test_keyring_manual.py' -v
+```
+
+The test creates unique temporary credentials and deletes them after a successful round-trip. CI skips it unless the environment variable is explicitly set.
+
 ## Sender key lifecycle
 
 The binding exposes the Rust trust-registry operations:
