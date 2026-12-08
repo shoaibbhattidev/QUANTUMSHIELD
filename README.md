@@ -197,11 +197,11 @@ cargo clippy --manifest-path core/Cargo.toml --all-targets --locked -- -D warnin
 
 The Rust library source and public API are in `core/src/`. The engine is under active security review; API stability and production suitability are not guaranteed.
 
-## Python binding (early preview)
+## Python SDK (early preview)
 
-An initial Python binding exists in `bindings/python/`. It is a thin interface to the Rust core, not a separate cryptographic implementation.
+The Python SDK in `bindings/python/` is a thin interface to the Rust core, not a separate cryptographic implementation. It exposes both the legacy v1 API and protocol-v2 envelope encryption/decryption, persistent SQLite sender trust and replay stores, sender-key pinning, signed rotation and revocation.
 
-Follow the [Python SDK README](bindings/python/README.md) for its development setup. The current SDK is an early preview: its documented replay cache is in-memory and process-local, and it does not expose the full persistent v2 workflow described above.
+The v1 `ReplayCache` remains process-local for compatibility. New integrations should use the v2 API with persistent stores. Local SQLite databases are not rollback-resistant; the SDK does not claim to prevent database rollback or deletion. See the [Python SDK README](bindings/python/README.md) for setup, examples, and security boundaries.
 
 ## Verification and engineering practices
 
