@@ -280,7 +280,7 @@ fn decrypt_for_recipient_v2(
     envelope_bytes: &[u8],
     now: i64,
     associated_data: &[u8],
-    mut replay_store: PyRefMut<'_, PyPersistentReplayStore>,
+    replay_store: PyRefMut<'_, PyPersistentReplayStore>,
 ) -> PyResult<Vec<u8>> {
     let envelope =
         core::security::ProtocolV2Packet::from_bytes(envelope_bytes).map_err(map_crypto_error)?;
