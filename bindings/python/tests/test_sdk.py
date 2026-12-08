@@ -146,5 +146,23 @@ class QuantumShieldSdkTests(unittest.TestCase):
             del registry
 
 
+    def test_signed_sender_key_revocation(self):
+        sender = QuantumShield.generate_signing_identity()
+        now = int(time.time())
+
+        with tempfile.TemporaryDirectory() as directory:
+            registry = QuantumShield.open_trusted_sender_registry(
+                str(Path(directory) / "trust.sqlite")
+            )
+            registry.pin_sender(
+                "carol", "key-1", sender.public_key_der, now - 60, now + 3600
+            )
+            signature = sender.sign_key_revocation("carol", "key-1")
+            registry.revoke_sender_key("carol", "key-1", signature)
+            with self.assertRaises(RuntimeError):
+                registry.resolve_key("carol", "key-1", now, True)
+            del registry
+
+
 if __name__ == "__main__":
     unittest.main()
