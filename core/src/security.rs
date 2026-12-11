@@ -92,10 +92,7 @@ fn keyring_chunk_entry(
     keyring_entry_for_username(&format!("{kind}:{identity_id}:{generation_hex}:{index}"))
 }
 
-fn encode_keyring_manifest(
-    secret: &[u8],
-    generation: [u8; 16],
-) -> Result<Vec<u8>, CryptoError> {
+fn encode_keyring_manifest(secret: &[u8], generation: [u8; 16]) -> Result<Vec<u8>, CryptoError> {
     if secret.is_empty() || secret.len() > MAX_KEYRING_SECRET_LEN {
         return Err(CryptoError::InvalidInput);
     }
