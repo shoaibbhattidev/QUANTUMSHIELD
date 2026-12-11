@@ -185,8 +185,8 @@ fn cleanup_keyring_generation(
 }
 
 /// Store a potentially large private-key record as bounded credential entries.
-/// The manifest is written last, so readers see either the previous complete
-/// generation or the new complete generation, never a partially written one.
+/// The manifest is written last. Operations are serialized within this process;
+/// callers must also serialize access to the same identity across processes.
 fn store_keyring_secret(kind: &str, identity_id: &str, secret: &[u8]) -> Result<(), CryptoError> {
     let _operation_guard = keyring_operation_guard()?;
     if !valid_identifier(identity_id) || secret.is_empty() || secret.len() > MAX_KEYRING_SECRET_LEN
