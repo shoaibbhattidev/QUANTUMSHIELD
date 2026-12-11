@@ -6,12 +6,14 @@
 //! no plaintext-file fallback.
 
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_768};
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use aws_lc_rs::signature::{KeyPair as SignatureKeyPairTrait, ML_DSA_65_SIGNING, PqdsaKeyPair};
 use keyring::Entry;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -23,6 +25,16 @@ use crate::{
 };
 
 const KEYRING_SERVICE: &str = "com.quantumshield.keys.v1";
+// Serializes keyring operations within this process. Applications that access
+// the same identity from multiple processes must coordinate those processes.
+static KEYRING_OPERATION_LOCK: Mutex<()> = Mutex::new(());
+
+fn keyring_operation_guard() -> Result<MutexGuard<'static, ()>, CryptoError> {
+    KEYRING_OPERATION_LOCK
+        .lock()
+        .map_err(|_| CryptoError::KeyStorageFailed)
+}
+
 const KEM_RECORD_MAGIC: &[u8; 4] = b"QSKM";
 const KEM_RECORD_VERSION: u8 = 1;
 const TRUST_ROTATION_DOMAIN: &[u8] = b"QUANTUMSHIELD-KEY-ROTATION-v1";
@@ -40,13 +52,245 @@ fn valid_identifier(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
+const KEYRING_CHUNK_SIZE: usize = 2000;
+const MAX_KEYRING_SECRET_LEN: usize = 64 * 1024;
+const KEYRING_MANIFEST_MAGIC: &[u8; 4] = b"QSKR";
+const KEYRING_MANIFEST_VERSION: u8 = 1;
+const KEYRING_MANIFEST_LEN: usize = 4 + 1 + 16 + 2 + 4 + 32;
+
+#[derive(Clone)]
+struct KeyringManifest {
+    generation: [u8; 16],
+    chunk_count: usize,
+    total_len: usize,
+    digest: [u8; 32],
+}
+
+fn keyring_entry_for_username(username: &str) -> Result<Entry, CryptoError> {
+    Entry::new(KEYRING_SERVICE, username).map_err(storage_error)
+}
+
 fn keyring_entry(kind: &str, identity_id: &str) -> Result<Entry, CryptoError> {
     if !valid_identifier(identity_id) {
         return Err(CryptoError::InvalidInput);
     }
 
-    let username = format!("{kind}:{identity_id}");
-    Entry::new(KEYRING_SERVICE, &username).map_err(storage_error)
+    keyring_entry_for_username(&format!("{kind}:{identity_id}"))
+}
+
+fn keyring_manifest_entry(kind: &str, identity_id: &str) -> Result<Entry, CryptoError> {
+    if !valid_identifier(identity_id) {
+        return Err(CryptoError::InvalidInput);
+    }
+
+    keyring_entry_for_username(&format!("{kind}:{identity_id}:manifest"))
+}
+
+fn keyring_chunk_entry(
+    kind: &str,
+    identity_id: &str,
+    generation: &[u8; 16],
+    index: usize,
+) -> Result<Entry, CryptoError> {
+    if !valid_identifier(identity_id) {
+        return Err(CryptoError::InvalidInput);
+    }
+
+    let generation_hex = generation
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    keyring_entry_for_username(&format!("{kind}:{identity_id}:{generation_hex}:{index}"))
+}
+
+fn encode_keyring_manifest(secret: &[u8], generation: [u8; 16]) -> Result<Vec<u8>, CryptoError> {
+    if secret.is_empty() || secret.len() > MAX_KEYRING_SECRET_LEN {
+        return Err(CryptoError::InvalidInput);
+    }
+
+    let chunk_count = secret.len().div_ceil(KEYRING_CHUNK_SIZE);
+    let chunk_count = u16::try_from(chunk_count).map_err(|_| CryptoError::InvalidInput)?;
+    let total_len = u32::try_from(secret.len()).map_err(|_| CryptoError::InvalidInput)?;
+    let secret_digest = digest(&SHA256, secret);
+
+    let mut manifest = Vec::with_capacity(KEYRING_MANIFEST_LEN);
+    manifest.extend_from_slice(KEYRING_MANIFEST_MAGIC);
+    manifest.push(KEYRING_MANIFEST_VERSION);
+    manifest.extend_from_slice(&generation);
+    manifest.extend_from_slice(&chunk_count.to_be_bytes());
+    manifest.extend_from_slice(&total_len.to_be_bytes());
+    manifest.extend_from_slice(secret_digest.as_ref());
+    Ok(manifest)
+}
+
+fn decode_keyring_manifest(bytes: &[u8]) -> Result<KeyringManifest, CryptoError> {
+    if bytes.len() != KEYRING_MANIFEST_LEN
+        || &bytes[..4] != KEYRING_MANIFEST_MAGIC
+        || bytes[4] != KEYRING_MANIFEST_VERSION
+    {
+        return Err(CryptoError::KeyRestoreFailed);
+    }
+
+    let mut generation = [0u8; 16];
+    generation.copy_from_slice(&bytes[5..21]);
+
+    let chunk_count = u16::from_be_bytes([bytes[21], bytes[22]]) as usize;
+    let total_len = u32::from_be_bytes(
+        bytes[23..27]
+            .try_into()
+            .map_err(|_| CryptoError::KeyRestoreFailed)?,
+    ) as usize;
+
+    if total_len == 0
+        || total_len > MAX_KEYRING_SECRET_LEN
+        || chunk_count != total_len.div_ceil(KEYRING_CHUNK_SIZE)
+    {
+        return Err(CryptoError::KeyRestoreFailed);
+    }
+
+    let mut secret_digest = [0u8; 32];
+    secret_digest.copy_from_slice(&bytes[27..59]);
+
+    Ok(KeyringManifest {
+        generation,
+        chunk_count,
+        total_len,
+        digest: secret_digest,
+    })
+}
+
+fn read_keyring_manifest(
+    kind: &str,
+    identity_id: &str,
+) -> Result<Option<KeyringManifest>, CryptoError> {
+    let entry = keyring_manifest_entry(kind, identity_id)?;
+    match entry.get_secret() {
+        Ok(bytes) => decode_keyring_manifest(&bytes).map(Some),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(_) => Err(CryptoError::KeyRestoreFailed),
+    }
+}
+
+fn cleanup_keyring_generation(
+    kind: &str,
+    identity_id: &str,
+    generation: &[u8; 16],
+    chunk_count: usize,
+) {
+    for index in 0..chunk_count {
+        if let Ok(entry) = keyring_chunk_entry(kind, identity_id, generation, index) {
+            let _ = entry.delete_credential();
+        }
+    }
+}
+
+/// Store a potentially large private-key record as bounded credential entries.
+/// The manifest is written last. Operations are serialized within this process;
+/// callers must also serialize access to the same identity across processes.
+fn store_keyring_secret(kind: &str, identity_id: &str, secret: &[u8]) -> Result<(), CryptoError> {
+    let _operation_guard = keyring_operation_guard()?;
+    if !valid_identifier(identity_id) || secret.is_empty() || secret.len() > MAX_KEYRING_SECRET_LEN
+    {
+        return Err(CryptoError::InvalidInput);
+    }
+
+    let previous_manifest = read_keyring_manifest(kind, identity_id)?;
+    let mut generation = [0u8; 16];
+    SystemRandom::new()
+        .fill(&mut generation)
+        .map_err(|_| CryptoError::RandomGenerationFailed)?;
+
+    let chunk_count = secret.len().div_ceil(KEYRING_CHUNK_SIZE);
+    for (index, chunk) in secret.chunks(KEYRING_CHUNK_SIZE).enumerate() {
+        let result = keyring_chunk_entry(kind, identity_id, &generation, index)
+            .and_then(|entry| entry.set_secret(chunk).map_err(storage_error));
+        if let Err(error) = result {
+            cleanup_keyring_generation(kind, identity_id, &generation, chunk_count);
+            return Err(error);
+        }
+    }
+
+    let manifest = encode_keyring_manifest(secret, generation)?;
+    if keyring_manifest_entry(kind, identity_id)?
+        .set_secret(&manifest)
+        .is_err()
+    {
+        cleanup_keyring_generation(kind, identity_id, &generation, chunk_count);
+        return Err(CryptoError::KeyStorageFailed);
+    }
+
+    if let Some(previous) = previous_manifest {
+        cleanup_keyring_generation(
+            kind,
+            identity_id,
+            &previous.generation,
+            previous.chunk_count,
+        );
+    }
+
+    // Remove a legacy single-entry record after the new manifest is committed.
+    if let Ok(legacy_entry) = keyring_entry(kind, identity_id) {
+        let _ = legacy_entry.delete_credential();
+    }
+
+    Ok(())
+}
+
+/// Restore a chunked record, with a fallback for single-entry records written
+/// by earlier QUANTUMSHIELD versions.
+fn load_keyring_secret(kind: &str, identity_id: &str) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    let _operation_guard = keyring_operation_guard()?;
+    if let Some(manifest) = read_keyring_manifest(kind, identity_id)? {
+        let mut secret = Zeroizing::new(Vec::with_capacity(manifest.total_len));
+
+        for index in 0..manifest.chunk_count {
+            let chunk = Zeroizing::new(
+                keyring_chunk_entry(kind, identity_id, &manifest.generation, index)?
+                    .get_secret()
+                    .map_err(|_| CryptoError::KeyRestoreFailed)?,
+            );
+            let expected_len = (manifest.total_len - secret.len()).min(KEYRING_CHUNK_SIZE);
+            if chunk.len() != expected_len {
+                return Err(CryptoError::KeyRestoreFailed);
+            }
+            secret.extend_from_slice(chunk.as_slice());
+        }
+
+        let actual_digest = digest(&SHA256, secret.as_slice());
+        if actual_digest.as_ref() != manifest.digest {
+            return Err(CryptoError::KeyRestoreFailed);
+        }
+
+        return Ok(secret);
+    }
+
+    let legacy_secret = keyring_entry(kind, identity_id)?
+        .get_secret()
+        .map_err(|_| CryptoError::KeyRestoreFailed)?;
+    Ok(Zeroizing::new(legacy_secret))
+}
+
+fn delete_keyring_secret(kind: &str, identity_id: &str) -> Result<(), CryptoError> {
+    let _operation_guard = keyring_operation_guard()?;
+    if let Some(manifest) = read_keyring_manifest(kind, identity_id)? {
+        keyring_manifest_entry(kind, identity_id)?
+            .delete_credential()
+            .map_err(storage_error)?;
+        cleanup_keyring_generation(
+            kind,
+            identity_id,
+            &manifest.generation,
+            manifest.chunk_count,
+        );
+        if let Ok(legacy_entry) = keyring_entry(kind, identity_id) {
+            let _ = legacy_entry.delete_credential();
+        }
+        return Ok(());
+    }
+
+    keyring_entry(kind, identity_id)?
+        .delete_credential()
+        .map_err(storage_error)
 }
 
 fn encode_kem_keypair(keypair: &KeyPair) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
@@ -138,56 +382,41 @@ fn decode_signing_identity(secret: &[u8]) -> Result<SigningIdentity, CryptoError
 
 impl KeyPair {
     /// Store ML-KEM-768 private material in the native OS credential store.
-    /// The public key is included so the pair can be restored consistently.
+    /// Large records are split into bounded entries for Windows Credential Manager.
     pub fn store_in_os_keyring(&self, identity_id: &str) -> Result<(), CryptoError> {
         let record = encode_kem_keypair(self)?;
-        keyring_entry("kem", identity_id)?
-            .set_secret(record.as_slice())
-            .map_err(storage_error)
+        store_keyring_secret("kem", identity_id, record.as_slice())
     }
 
     /// Restore an ML-KEM-768 keypair from the native OS credential store.
     pub fn load_from_os_keyring(identity_id: &str) -> Result<Self, CryptoError> {
-        let record = Zeroizing::new(
-            keyring_entry("kem", identity_id)?
-                .get_secret()
-                .map_err(|_| CryptoError::KeyRestoreFailed)?,
-        );
+        let record = load_keyring_secret("kem", identity_id)?;
         decode_kem_keypair(record.as_slice())
     }
 
     /// Delete the stored ML-KEM key from the native OS credential store.
     pub fn delete_from_os_keyring(identity_id: &str) -> Result<(), CryptoError> {
-        keyring_entry("kem", identity_id)?
-            .delete_credential()
-            .map_err(|_| CryptoError::KeyStorageFailed)
+        delete_keyring_secret("kem", identity_id)
     }
 }
 
 impl SigningIdentity {
     /// Store an ML-DSA-65 private key as PKCS#8 in the native OS credential store.
+    /// Large records are split into bounded entries for Windows Credential Manager.
     pub fn store_in_os_keyring(&self, identity_id: &str) -> Result<(), CryptoError> {
         let secret = encode_signing_identity(self)?;
-        keyring_entry("mldsa", identity_id)?
-            .set_secret(secret.as_slice())
-            .map_err(storage_error)
+        store_keyring_secret("mldsa", identity_id, secret.as_slice())
     }
 
     /// Restore an ML-DSA-65 identity from the native OS credential store.
     pub fn load_from_os_keyring(identity_id: &str) -> Result<Self, CryptoError> {
-        let secret = Zeroizing::new(
-            keyring_entry("mldsa", identity_id)?
-                .get_secret()
-                .map_err(|_| CryptoError::KeyRestoreFailed)?,
-        );
+        let secret = load_keyring_secret("mldsa", identity_id)?;
         decode_signing_identity(secret.as_slice())
     }
 
     /// Delete the stored ML-DSA key from the native OS credential store.
     pub fn delete_from_os_keyring(identity_id: &str) -> Result<(), CryptoError> {
-        keyring_entry("mldsa", identity_id)?
-            .delete_credential()
-            .map_err(|_| CryptoError::KeyStorageFailed)
+        delete_keyring_secret("mldsa", identity_id)
     }
 }
 
@@ -1022,6 +1251,40 @@ fn revocation_statement(sender_id: &str, key_id: &str) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::{encrypt_for_recipient, generate_keypair};
+
+    #[test]
+    fn keyring_manifest_roundtrips_chunked_secret_metadata() {
+        let secret = vec![0xA5; KEYRING_CHUNK_SIZE + 17];
+        let generation = [0x42; 16];
+
+        let encoded = encode_keyring_manifest(&secret, generation).unwrap();
+        let decoded = decode_keyring_manifest(&encoded).unwrap();
+
+        assert_eq!(decoded.generation, generation);
+        assert_eq!(decoded.chunk_count, 2);
+        assert_eq!(decoded.total_len, secret.len());
+        assert_eq!(decoded.digest.as_slice(), digest(&SHA256, &secret).as_ref());
+    }
+
+    #[test]
+    fn keyring_manifest_rejects_invalid_magic_and_chunk_count() {
+        let secret = vec![0x5A; KEYRING_CHUNK_SIZE + 1];
+        let mut encoded = encode_keyring_manifest(&secret, [0x24; 16]).unwrap();
+
+        encoded[0] ^= 0xFF;
+        assert!(matches!(
+            decode_keyring_manifest(&encoded),
+            Err(CryptoError::KeyRestoreFailed)
+        ));
+
+        encoded = encode_keyring_manifest(&secret, [0x24; 16]).unwrap();
+        encoded[21] = 0;
+        encoded[22] = 0;
+        assert!(matches!(
+            decode_keyring_manifest(&encoded),
+            Err(CryptoError::KeyRestoreFailed)
+        ));
+    }
 
     #[test]
     fn ml_kem_key_material_serialization_roundtrip() {

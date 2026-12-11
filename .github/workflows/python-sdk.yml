@@ -2,23 +2,29 @@ name: Python SDK CI
 
 on:
   push:
-    branches: [feat/python-sdk]
+    branches: [main, feat/python-sdk]
   pull_request:
-    branches: [main, security/domain-separated-signatures]
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
   python-sdk:
-    name: Build and test Python SDK
-    runs-on: ubuntu-latest
+    name: Build and test Python SDK (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ['3.10', '3.11', '3.12', '3.13']
+    runs-on: ${{ matrix.os }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install native Linux keyring build dependencies
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
 
       - name: Install Rust
@@ -29,29 +35,59 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
 
       - name: Check Rust formatting
+        shell: bash
         run: |
           cargo fmt --manifest-path core/Cargo.toml -- --check
           cargo fmt --manifest-path bindings/python/Cargo.toml -- --check
 
       - name: Create virtual environment and install Maturin
+        shell: bash
         working-directory: bindings/python
         run: |
           python -m venv .venv
-          . .venv/bin/activate
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            source .venv/Scripts/activate
+          else
+            source .venv/bin/activate
+          fi
           python -m pip install --upgrade pip
-          python -m pip install "maturin>=1.9.4,<2.0"
+          python -m pip install 'maturin>=1.9.4,<2.0'
 
       - name: Build and install SDK
+        shell: bash
         working-directory: bindings/python
         run: |
-          . .venv/bin/activate
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            source .venv/Scripts/activate
+          else
+            source .venv/bin/activate
+          fi
           maturin develop
 
       - name: Run SDK tests
+        shell: bash
         working-directory: bindings/python
         run: |
-          . .venv/bin/activate
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            source .venv/Scripts/activate
+          else
+            source .venv/bin/activate
+          fi
           python -m unittest discover -s tests -v
+
+      - name: Test native OS keyring integration (Windows/macOS)
+        if: runner.os != 'Linux'
+        shell: bash
+        working-directory: bindings/python
+        env:
+          QUANTUMSHIELD_RUN_KEYRING_TESTS: "1"
+        run: |
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            source .venv/Scripts/activate
+          else
+            source .venv/bin/activate
+          fi
+          python -m unittest discover -s tests -p 'test_keyring_manual.py' -v
