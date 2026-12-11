@@ -1266,10 +1266,10 @@ mod tests {
         encoded = encode_keyring_manifest(&secret, [0x24; 16]).unwrap();
         encoded[21] = 0;
         encoded[22] = 0;
-        assert_eq!(
+        assert!(matches!(
             decode_keyring_manifest(&encoded),
             Err(CryptoError::KeyRestoreFailed)
-        );
+        ));
     }
 
     #[test]
