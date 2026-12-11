@@ -1239,6 +1239,40 @@ mod tests {
     use crate::{encrypt_for_recipient, generate_keypair};
 
     #[test]
+    fn keyring_manifest_roundtrips_chunked_secret_metadata() {
+        let secret = vec![0xA5; KEYRING_CHUNK_SIZE + 17];
+        let generation = [0x42; 16];
+
+        let encoded = encode_keyring_manifest(&secret, generation).unwrap();
+        let decoded = decode_keyring_manifest(&encoded).unwrap();
+
+        assert_eq!(decoded.generation, generation);
+        assert_eq!(decoded.chunk_count, 2);
+        assert_eq!(decoded.total_len, secret.len());
+        assert_eq!(decoded.digest.as_slice(), digest(&SHA256, &secret).as_ref());
+    }
+
+    #[test]
+    fn keyring_manifest_rejects_invalid_magic_and_chunk_count() {
+        let secret = vec![0x5A; KEYRING_CHUNK_SIZE + 1];
+        let mut encoded = encode_keyring_manifest(&secret, [0x24; 16]).unwrap();
+
+        encoded[0] ^= 0xFF;
+        assert_eq!(
+            decode_keyring_manifest(&encoded),
+            Err(CryptoError::KeyRestoreFailed)
+        );
+
+        encoded = encode_keyring_manifest(&secret, [0x24; 16]).unwrap();
+        encoded[21] = 0;
+        encoded[22] = 0;
+        assert_eq!(
+            decode_keyring_manifest(&encoded),
+            Err(CryptoError::KeyRestoreFailed)
+        );
+    }
+
+    #[test]
     fn ml_kem_key_material_serialization_roundtrip() {
         let original = generate_keypair().unwrap();
         let record = encode_kem_keypair(&original).unwrap();
