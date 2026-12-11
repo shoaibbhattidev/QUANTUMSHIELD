@@ -2,7 +2,7 @@
 
 Review baseline: Rust engine after PRs #3 and #4, plus the Python protocol-v2/persistent-store binding changes proposed in PR #7. The Python binding changes remain subject to CI and review.
 
-Last updated: 2026-12-08.
+Last updated: 2026-12-11.
 
 > **Assurance status: research preview.** This document records implementation evidence and known limitations. It is not an independent cryptographic audit, formal verification, FIPS validation, or a production-readiness certification.
 
@@ -49,9 +49,9 @@ ML-KEM records are versioned and include public and private material. Restore va
 **Runtime evidence and remaining work:**
 
 - A manual native keyring round-trip test for both ML-KEM and ML-DSA keys has passed on the developer's Linux desktop with its Secret Service unlocked.
-- The manual Rust and Python SDK integration tests are ignored/skipped by default because CI runners may not have an unlocked desktop credential store.
-- Windows Credential Manager and macOS Keychain manual runtime round-trip tests remain pending. The Python SDK also includes an opt-in manual test for use on an unlocked desktop.
-- Cross-platform CI runs the Rust core tests on Linux, Windows, and macOS; it does not prove that an interactive, unlocked native credential store works on each platform.
+- The Rust manual keyring integration test remains ignored by default; the developer previously ran it successfully on Linux with Secret Service unlocked.
+- PR #7's opt-in Python keyring round-trip test was explicitly executed and passed on hosted Windows and macOS runners. This verifies the CI runner's native credential-store integration, but does not replace a manual test on the developer's own Windows/macOS desktop sessions.
+- Cross-platform Rust core CI runs on Linux, Windows, and macOS; those general tests alone do not prove that an interactive, unlocked native credential store works on each platform.
 
 OS keyrings do not protect secrets from a compromised process, memory disclosure, malware running as the unlocked user, or a compromised operating-system account.
 
@@ -112,7 +112,7 @@ The committed lockfile and automated dependency checks are useful controls, but 
 
 The Python SDK remains an early preview, but the proposed PR #7 exposes the Rust protocol-v2 envelope API, persistent SQLite replay store, persistent trusted-sender registry, initial sender pinning, signed key rotation/revocation, emergency out-of-band revocation, and key resolution. The legacy v1 in-memory ReplayCache remains for compatibility.
 
-PR #7 adds Python tests for v1 compatibility, v2 encrypt/decrypt, replay rejection after reopening the replay database, persisted sender trust, expiry rejection, signed key rotation, and signed revocation. It also exposes OS keyring save/restore/delete operations for both key types and adds an opt-in manual keyring test. The Python SDK CI now builds and tests on Linux, Windows, and macOS. The latest full matrix must pass before this change is considered validated; the manual keyring test remains opt-in and requires a real unlocked credential store. This does not establish feature parity for every Rust API, rollback resistance for local SQLite files, or production suitability. The SDK remains unaudited and must not be described as production-ready.
+PR #7 adds Python tests for v1 compatibility, v2 encrypt/decrypt, replay rejection after reopening the replay database, persisted sender trust, expiry rejection, signed key rotation, and signed revocation. It also exposes OS keyring save/restore/delete operations for both key types and adds an opt-in manual keyring test. The Python SDK CI builds and tests on Linux, Windows, and macOS, and its opt-in native keyring round-trip test was explicitly run on hosted Windows and macOS runners. The local developer desktop should still be tested on each target OS before relying on its credential-store setup. This does not establish feature parity for every Rust API, rollback resistance for local SQLite files, or production suitability. The SDK remains unaudited and must not be described as production-ready.
 
 ### 10. External cryptographic audit
 
@@ -135,6 +135,7 @@ The following evidence applies to the PR #4 head revision that was subsequently 
 - Local `cargo clippy --manifest-path core/Cargo.toml --all-targets -- -D warnings`: passed.
 - Local `cargo test --manifest-path core/Cargo.toml`: 39 passed; 1 manual OS-keyring integration test ignored by default; 0 failed.
 - GitHub Actions for PR #4: Rust CI, Rust Security Audit, Python SDK CI, Rust Platform Compatibility, and Parser Fuzz Smoke Test all completed successfully.
+- PR #7 head `42c399fc99f8da6182c27f62c1d0cd68f0306ae3`: all 9 configured check runs completed successfully, including Rust formatting/build/tests, Linux/Windows/macOS core tests, Python SDK on Linux/Windows/macOS, dependency/advisory checks, and both parser fuzz targets. The opt-in Python keyring round-trip test explicitly passed on hosted Windows and macOS runners.
 - PR #3 also merged after its required CI checks passed.
 
 CI success is evidence that the configured checks passed for those revisions. It is not an audit or a guarantee of security.
@@ -145,7 +146,7 @@ CI success is evidence that the configured checks passed for those revisions. It
 2. Design a rollback/tamper-resistance strategy for trust and replay state if the deployment threat model requires it.
 3. Run sustained fuzzing with a maintained regression corpus.
 4. Decide and declare the repository's project license; then decide whether to enable cargo-deny license enforcement.
-5. Complete review and merge of the Python protocol-v2/persistent trust and replay binding; test it on supported Python versions and operating systems.
+5. Complete review and merge of the Python protocol-v2/persistent trust and replay binding; verify the declared Python-version range and supported operating systems.
 6. Obtain an independent cryptographic audit and verify remediation of findings.
 7. Reassess production suitability only after the threat model and required assurance evidence are satisfied.
 
