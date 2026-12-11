@@ -76,3 +76,17 @@ jobs:
             source .venv/bin/activate
           fi
           python -m unittest discover -s tests -v
+
+      - name: Test native OS keyring integration (Windows/macOS)
+        if: runner.os != 'Linux'
+        shell: bash
+        working-directory: bindings/python
+        env:
+          QUANTUMSHIELD_RUN_KEYRING_TESTS: "1"
+        run: |
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            source .venv/Scripts/activate
+          else
+            source .venv/bin/activate
+          fi
+          python -m unittest discover -s tests -p 'test_keyring_manual.py' -v
