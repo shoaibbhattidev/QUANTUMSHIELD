@@ -1258,10 +1258,10 @@ mod tests {
         let mut encoded = encode_keyring_manifest(&secret, [0x24; 16]).unwrap();
 
         encoded[0] ^= 0xFF;
-        assert_eq!(
+        assert!(matches!(
             decode_keyring_manifest(&encoded),
             Err(CryptoError::KeyRestoreFailed)
-        );
+        ));
 
         encoded = encode_keyring_manifest(&secret, [0x24; 16]).unwrap();
         encoded[21] = 0;
