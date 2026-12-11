@@ -6,6 +6,7 @@
 //! no plaintext-file fallback.
 
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,16 @@ use crate::{
 };
 
 const KEYRING_SERVICE: &str = "com.quantumshield.keys.v1";
+// Serializes keyring operations within this process. Applications that access
+// the same identity from multiple processes must coordinate those processes.
+static KEYRING_OPERATION_LOCK: Mutex<()> = Mutex::new(());
+
+fn keyring_operation_guard() -> Result<MutexGuard<'static, ()>, CryptoError> {
+    KEYRING_OPERATION_LOCK
+        .lock()
+        .map_err(|_| CryptoError::KeyStorageFailed)
+}
+
 const KEM_RECORD_MAGIC: &[u8; 4] = b"QSKM";
 const KEM_RECORD_VERSION: u8 = 1;
 const TRUST_ROTATION_DOMAIN: &[u8] = b"QUANTUMSHIELD-KEY-ROTATION-v1";
@@ -177,6 +188,7 @@ fn cleanup_keyring_generation(
 /// The manifest is written last, so readers see either the previous complete
 /// generation or the new complete generation, never a partially written one.
 fn store_keyring_secret(kind: &str, identity_id: &str, secret: &[u8]) -> Result<(), CryptoError> {
+    let _operation_guard = keyring_operation_guard()?;
     if !valid_identifier(identity_id) || secret.is_empty() || secret.len() > MAX_KEYRING_SECRET_LEN
     {
         return Err(CryptoError::InvalidInput);
@@ -227,6 +239,7 @@ fn store_keyring_secret(kind: &str, identity_id: &str, secret: &[u8]) -> Result<
 /// Restore a chunked record, with a fallback for single-entry records written
 /// by earlier QUANTUMSHIELD versions.
 fn load_keyring_secret(kind: &str, identity_id: &str) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    let _operation_guard = keyring_operation_guard()?;
     if let Some(manifest) = read_keyring_manifest(kind, identity_id)? {
         let mut secret = Zeroizing::new(Vec::with_capacity(manifest.total_len));
 
@@ -258,6 +271,7 @@ fn load_keyring_secret(kind: &str, identity_id: &str) -> Result<Zeroizing<Vec<u8
 }
 
 fn delete_keyring_secret(kind: &str, identity_id: &str) -> Result<(), CryptoError> {
+    let _operation_guard = keyring_operation_guard()?;
     if let Some(manifest) = read_keyring_manifest(kind, identity_id)? {
         keyring_manifest_entry(kind, identity_id)?
             .delete_credential()
