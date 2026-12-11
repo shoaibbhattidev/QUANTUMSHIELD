@@ -64,7 +64,7 @@ The SDK exposes the Rust key-storage operations without exporting private key by
 - `KeyPair.store_in_os_keyring(identity_id)`, `KeyPair.load_from_os_keyring(identity_id)`, and `KeyPair.delete_from_os_keyring(identity_id)`.
 - `SigningIdentity.store_in_os_keyring(identity_id)`, `SigningIdentity.load_from_os_keyring(identity_id)`, and `SigningIdentity.delete_from_os_keyring(identity_id)`.
 
-These operations use the platform credential store (Linux Secret Service, Windows Credential Manager, or macOS Keychain). They fail if the native store is unavailable; there is no plaintext-file fallback. The keyring does not protect a compromised process or an already-unlocked user session.
+These operations use the platform credential store (Linux Secret Service, Windows Credential Manager, or macOS Keychain). They fail if the native store is unavailable; there is no plaintext-file fallback. The keyring does not protect a compromised process or an already-unlocked user session. Operations are serialized within one process; applications sharing an identity across multiple processes must coordinate writes/deletes themselves because the OS credential stores do not provide a transaction across multiple entries.
 
 An opt-in manual SDK integration test is provided for an unlocked desktop credential store. After installing the SDK, run:
 
