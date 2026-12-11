@@ -10,9 +10,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
-use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_768};
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use aws_lc_rs::signature::{KeyPair as SignatureKeyPairTrait, ML_DSA_65_SIGNING, PqdsaKeyPair};
 use keyring::Entry;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -89,9 +89,7 @@ fn keyring_chunk_entry(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    keyring_entry_for_username(&format!(
-        "{kind}:{identity_id}:{generation_hex}:{index}"
-    ))
+    keyring_entry_for_username(&format!("{kind}:{identity_id}:{generation_hex}:{index}"))
 }
 
 fn encode_keyring_manifest(
@@ -103,8 +101,7 @@ fn encode_keyring_manifest(
     }
 
     let chunk_count = secret.len().div_ceil(KEYRING_CHUNK_SIZE);
-    let chunk_count =
-        u16::try_from(chunk_count).map_err(|_| CryptoError::InvalidInput)?;
+    let chunk_count = u16::try_from(chunk_count).map_err(|_| CryptoError::InvalidInput)?;
     let total_len = u32::try_from(secret.len()).map_err(|_| CryptoError::InvalidInput)?;
     let secret_digest = digest(&SHA256, secret);
 
@@ -182,14 +179,8 @@ fn cleanup_keyring_generation(
 /// Store a potentially large private-key record as bounded credential entries.
 /// The manifest is written last, so readers see either the previous complete
 /// generation or the new complete generation, never a partially written one.
-fn store_keyring_secret(
-    kind: &str,
-    identity_id: &str,
-    secret: &[u8],
-) -> Result<(), CryptoError> {
-    if !valid_identifier(identity_id)
-        || secret.is_empty()
-        || secret.len() > MAX_KEYRING_SECRET_LEN
+fn store_keyring_secret(kind: &str, identity_id: &str, secret: &[u8]) -> Result<(), CryptoError> {
+    if !valid_identifier(identity_id) || secret.is_empty() || secret.len() > MAX_KEYRING_SECRET_LEN
     {
         return Err(CryptoError::InvalidInput);
     }
@@ -238,10 +229,7 @@ fn store_keyring_secret(
 
 /// Restore a chunked record, with a fallback for single-entry records written
 /// by earlier QUANTUMSHIELD versions.
-fn load_keyring_secret(
-    kind: &str,
-    identity_id: &str,
-) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+fn load_keyring_secret(kind: &str, identity_id: &str) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
     if let Some(manifest) = read_keyring_manifest(kind, identity_id)? {
         let mut secret = Zeroizing::new(Vec::with_capacity(manifest.total_len));
 
